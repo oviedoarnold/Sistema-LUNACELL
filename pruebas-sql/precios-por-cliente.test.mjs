@@ -7,7 +7,7 @@
 
 import { describe, it, expect, beforeAll, afterAll } from "vitest"
 
-import { levantarBase, comoUsuario, comoDueno } from "./arnes.mjs"
+import { levantarBase, consultarComo, filaComo } from "./arnes.mjs"
 import { crearCliente, crearEmpresa, crearVendedor } from "./fixtures.mjs"
 import {
   conciliar,
@@ -31,17 +31,8 @@ afterAll(async () => {
   await base?.cerrar()
 })
 
-async function como(authId, consulta, valores = []) {
-  await comoUsuario(db, authId)
-
-  try {
-    return await db.query(consulta, valores)
-  } finally {
-    await comoDueno(db)
-  }
-}
-
-const unaFila = async (authId, consulta, valores) => (await como(authId, consulta, valores)).rows[0].r
+const como = (authId, consulta, valores) => consultarComo(db, authId, consulta, valores)
+const unaFila = (authId, consulta, valores) => filaComo(db, authId, consulta, valores)
 
 const guardar = (authId, cliente, precios) =>
   como(authId, "select public.guardar_precios_de_cliente($1, $2::jsonb) as r", [cliente, JSON.stringify(precios)])

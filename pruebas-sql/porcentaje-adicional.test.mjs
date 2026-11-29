@@ -9,7 +9,7 @@
 
 import { describe, it, expect, beforeAll, afterAll } from "vitest"
 
-import { levantarBase, comoUsuario, comoDueno } from "./arnes.mjs"
+import { levantarBase, consultarComo, filaComo } from "./arnes.mjs"
 import { crearEmpresa, crearVendedor } from "./fixtures.mjs"
 import { conciliar, escenarioSinConexion, existencia, fallo, ventaSinConexion } from "./escenario-sin-conexion.mjs"
 
@@ -25,17 +25,8 @@ afterAll(async () => {
   await base?.cerrar()
 })
 
-async function como(authId, consulta, valores = []) {
-  await comoUsuario(db, authId)
-
-  try {
-    return await db.query(consulta, valores)
-  } finally {
-    await comoDueno(db)
-  }
-}
-
-const unaFila = async (authId, consulta, valores) => (await como(authId, consulta, valores)).rows[0].r
+const como = (authId, consulta, valores) => consultarComo(db, authId, consulta, valores)
+const unaFila = (authId, consulta, valores) => filaComo(db, authId, consulta, valores)
 
 // El cargador a 100 sin ISV: diez unidades son 1,000, como el ejemplo del requerimiento.
 async function escenario() {
