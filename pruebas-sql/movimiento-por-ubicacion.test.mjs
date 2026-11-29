@@ -17,6 +17,7 @@ import {
   esperarBloqueo,
 } from "./arnes.mjs"
 import { crearEmpresa, crearVendedor, contar } from "./fixtures.mjs"
+import { totalDelLibro, totalEnCeldas } from "./ayudantes.mjs"
 
 let base
 let db
@@ -105,28 +106,6 @@ const existencia = async (ubicacion, producto) => {
   )
 
   return r.rows[0]?.cantidad ?? null
-}
-
-/* Lo que dice el libro de ese producto, sumando todos sus movimientos. */
-const libro = async (producto) => {
-  const r = await db.query(
-    `select coalesce(sum(cantidad), 0)::int as total
-       from movimientos_inventario where producto_id = $1`,
-    [producto]
-  )
-
-  return r.rows[0].total
-}
-
-/* Lo que dicen las celdas de ese producto, sumando todas sus ubicaciones. */
-const celdas = async (producto) => {
-  const r = await db.query(
-    `select coalesce(sum(cantidad), 0)::int as total
-       from inventario_ubicacion where producto_id = $1`,
-    [producto]
-  )
-
-  return r.rows[0].total
 }
 
 // ── LO QUE FUNCIONA ───────────────────────────────────────
@@ -585,7 +564,7 @@ describe("o entra todo o no entra nada", () => {
     }
 
     expect(await existencia(e.bodega, e.cargador)).toBe(10)
-    expect(await libro(e.cargador)).toBe(10)
+    expect(await totalDelLibro(db, e.cargador)).toBe(10)
   })
 })
 
@@ -660,7 +639,7 @@ describe("concurrencia", () => {
 
     expect(error?.message).toMatch(/hay 3, el ajuste quita 7/i)
     expect(await existencia(e.bodega, e.cargador)).toBe(3)
-    expect(await libro(e.cargador)).toBe(3)
+    expect(await totalDelLibro(db, e.cargador)).toBe(3)
   })
 
   /*
@@ -734,8 +713,8 @@ describe("el libro y las celdas dicen lo mismo", () => {
 
     expect(await existencia(e.bodega, e.cargador)).toBe(18)
     expect(await existencia(e.tienda, e.cargador)).toBe(7)
-    expect(await celdas(e.cargador)).toBe(25)
-    expect(await libro(e.cargador)).toBe(25)
+    expect(await totalEnCeldas(db, e.cargador)).toBe(25)
+    expect(await totalDelLibro(db, e.cargador)).toBe(25)
 
     /* Y ningún movimiento de esta fase queda sin ubicación. */
     expect(

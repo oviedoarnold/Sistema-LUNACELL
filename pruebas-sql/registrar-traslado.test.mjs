@@ -19,6 +19,7 @@ import {
   enDosSesiones,
 } from "./arnes.mjs"
 import { crearEmpresa, crearVendedor, contar } from "./fixtures.mjs"
+import { totalDelLibro, totalEnCeldas } from "./ayudantes.mjs"
 
 let base
 let db
@@ -139,26 +140,6 @@ const existencia = async (ubicacion, producto) => {
   )
 
   return r.rows[0]?.cantidad ?? null
-}
-
-const libro = async (producto) => {
-  const r = await db.query(
-    `select coalesce(sum(cantidad), 0)::int as total
-       from movimientos_inventario where producto_id = $1`,
-    [producto]
-  )
-
-  return r.rows[0].total
-}
-
-const celdas = async (producto) => {
-  const r = await db.query(
-    `select coalesce(sum(cantidad), 0)::int as total
-       from inventario_ubicacion where producto_id = $1`,
-    [producto]
-  )
-
-  return r.rows[0].total
 }
 
 const stockGlobal = async (producto) => {
@@ -850,8 +831,8 @@ describe("el libro y las celdas dicen lo mismo", () => {
     // Lo que va en camino no está en ninguna celda, y el libro lo dice igual.
     const enCamino = await trasladar(e.authId, { origen: e.bodega, destino: e.store, items: [renglon(e.cargador, 1)] })
 
-    expect(await celdas(e.cargador)).toBe(9)
-    expect(await libro(e.cargador)).toBe(9)
+    expect(await totalEnCeldas(db, e.cargador)).toBe(9)
+    expect(await totalDelLibro(db, e.cargador)).toBe(9)
     expect(await stockGlobal(e.cargador)).toBe(antes - 1)
 
     await recibir(e, enCamino)
@@ -860,8 +841,8 @@ describe("el libro y las celdas dicen lo mismo", () => {
     expect(await existencia(e.store, e.cargador)).toBe(5)
     expect(await existencia(e.camion1, e.cargador)).toBe(1)
     expect(await existencia(e.camion2, e.cargador)).toBe(1)
-    expect(await celdas(e.cargador)).toBe(10)
-    expect(await libro(e.cargador)).toBe(10)
+    expect(await totalEnCeldas(db, e.cargador)).toBe(10)
+    expect(await totalDelLibro(db, e.cargador)).toBe(10)
     expect(await stockGlobal(e.cargador)).toBe(antes)
   })
 })
