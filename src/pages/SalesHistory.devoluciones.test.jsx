@@ -4,7 +4,7 @@ import { screen, fireEvent, within } from "@testing-library/react"
 import { AuthProvider } from "../context/AuthContext"
 import ProductProvider from "../context/ProductContext"
 import SalesProvider from "../context/SalesContext"
-import { EMPRESA, EMPRESA_PRUEBA, renderizarPantalla } from "../test/pantallas"
+import { EMPRESA, renderizarPantalla, ventaDelHistorial } from "../test/pantallas"
 import SalesHistory from "./SalesHistory"
 
 /*
@@ -23,24 +23,7 @@ vi.mock("../lib/supabase", () => ({
 
 const CAMION_1 = "ubic-camion-1"
 const CAMION_2 = "ubic-camion-2"
-const empresa = { name: EMPRESA_PRUEBA.nombre, currency: "L", taxRate: 15 }
-
-const venta = (extra = {}) => ({
-  id: "V-1",
-  invoiceNumber: "VTA-000030",
-  isoDate: new Date().toISOString(),
-  timestamp: Date.now(),
-  clientName: "Taller Central",
-  items: [{ productId: "p1", name: "Cargador", qty: 2, quantity: 2, price: 100, subtotal: 200 }],
-  subtotal: 200,
-  tax: 30,
-  total: 230,
-  paymentType: "contado",
-  status: "pagada",
-  locationId: CAMION_1,
-  company: empresa,
-  ...extra,
-})
+const venta = (extra = {}) => ventaDelHistorial({ invoiceNumber: "VTA-000030", clientName: "Taller Central", locationId: CAMION_1, ...extra })
 
 const DEVOLUCION = {
   id: "dv-1",

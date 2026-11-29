@@ -44,6 +44,32 @@ export const EMPRESA_PRUEBA = {
   proximo_correlativo_interno: 3000,
 }
 
+/*
+  Una venta del historial como la arma la aplicación: dos cargadores al
+  contado (200 más 30 de ISV). Cada prueba pone su número, su cliente y su
+  ubicación en `extra`. Cada llamada devuelve un objeto nuevo, así una prueba
+  no puede cambiar la venta de otra.
+*/
+export const ventaDelHistorial = (extra = {}) => ({
+  id: "V-1",
+  isoDate: new Date().toISOString(),
+  timestamp: Date.now(),
+  items: [{ productId: "p1", name: "Cargador", qty: 2, quantity: 2, price: 100, subtotal: 200 }],
+  subtotal: 200,
+  tax: 30,
+  total: 230,
+  paymentType: "contado",
+  status: "pagada",
+  company: { name: EMPRESA_PRUEBA.nombre, currency: "L", taxRate: 15 },
+  ...extra,
+})
+
+// El catálogo de las pruebas de traslados; cada llamada devuelve una copia nueva.
+export const productosDeTraslado = () => [
+  { id: "p1", code: "C-1", name: "Cargador", category: "Accesorios", price: 120, stock: 10, minStock: 1 },
+  { id: "p2", code: "C-2", name: "Cubo Iphone", category: "Accesorios", price: 100, stock: 6, minStock: 1 },
+]
+
 const USUARIO_PRUEBA = {
   id: "u-prueba",
   auth_id: AUTH_ID,
