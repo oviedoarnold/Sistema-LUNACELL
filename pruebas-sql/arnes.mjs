@@ -186,6 +186,13 @@ export async function consultarComo(cliente, authId, consulta, valores = []) {
 }
 
 /*
+  El campo «r» de la primera fila, consultando como ese usuario: lo que
+  devuelven las funciones que las pruebas llaman con «select … as r».
+*/
+export const filaComo = async (cliente, authId, consulta, valores) =>
+  (await consultarComo(cliente, authId, consulta, valores)).rows[0].r
+
+/*
   Espera a que una sesión esté de verdad detenida esperando un candado, y
   falla si no llega a estarlo.
 

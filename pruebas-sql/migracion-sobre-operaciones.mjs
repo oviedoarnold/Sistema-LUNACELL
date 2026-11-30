@@ -4,9 +4,10 @@
   y el código de las funciones para comparar lo que cambió.
 */
 
+import { randomUUID } from "node:crypto"
 import { beforeAll, afterAll } from "vitest"
 
-import { levantarBase, consultarComo } from "./arnes.mjs"
+import { levantarBase, consultarComo, filaComo } from "./arnes.mjs"
 import { escenarioSinConexion } from "./escenario-sin-conexion.mjs"
 
 // Levanta la base hasta `hasta` y arma el escenario; el contexto se llena en beforeAll.
@@ -39,6 +40,38 @@ export async function venderComoLaVersionPublicada({ db, e }, cobros, clave = nu
 
   return rows[0].r
 }
+
+/*
+  Lo que muestran las pantallas antes y después de la migración: la caja, el
+  control de liquidaciones, los avisos, el detalle de un pedido y la bandeja.
+*/
+export async function salidasDeLaAplicacion({ db, e }, pedidoId) {
+  const r = (authId, consulta, valores) => filaComo(db, authId, consulta, valores)
+
+  return {
+    diario: await r(e.admin.authId, "select public.reporte_diario_de_caja() as r"),
+    medios: await r(e.admin.authId, "select public.reporte_medios_de_caja() as r"),
+    control: await r(e.admin.authId, "select public.control_de_liquidaciones() as r"),
+    avisos: await r(e.vendedor.authId, "select public.avisos_de_pedidos() as r"),
+    detalle: await r(e.vendedor.authId, "select public.detalle_de_pedido($1) as r", [pedidoId]),
+    bandeja: await r(e.vendedor.authId, "select public.bandeja_de_pedidos('recibidos', 'todos') as r"),
+  }
+}
+
+/*
+  Un pedido de una unidad del cargador que `entrega` (Camión 02) le entrega a
+  Camión 01 y cobra; a crédito vence en 2030. Devuelve la función que lo pide.
+*/
+export const pedirEntrega =
+  ({ db, e }, entrega) =>
+  (forma, cobros) =>
+    filaComo(
+      db,
+      entrega.authId,
+      `select public.entregar_pedido(p_destino => $1, p_cliente_id => $2, p_items => $3::jsonb, p_forma_pago => $4,
+         p_cobros => $5::jsonb, p_fecha_vencimiento => $6, p_clave_idempotencia => $7) as r`,
+      [e.camion1, e.clienteId, JSON.stringify([{ producto_id: e.cargador.id, cantidad: 1 }]), forma, JSON.stringify(cobros), forma === "credito" ? "2030-01-01" : null, randomUUID()]
+    )
 
 export const firmaDe = async (db, nombre) =>
   (await db.query("select oid::regprocedure::text as firma from pg_proc where proname = $1 and pronamespace = 'public'::regnamespace", [nombre])).rows[0].firma

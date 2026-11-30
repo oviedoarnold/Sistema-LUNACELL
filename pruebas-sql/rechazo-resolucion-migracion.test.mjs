@@ -11,7 +11,7 @@ import { describe, it, expect, beforeAll } from "vitest"
 
 import { aplicarMigracion, consultarComo } from "./arnes.mjs"
 import { crearVendedor } from "./fixtures.mjs"
-import { baseConOperaciones, venderComoLaVersionPublicada } from "./migracion-sobre-operaciones.mjs"
+import { baseConOperaciones, pedirEntrega, salidasDeLaAplicacion, venderComoLaVersionPublicada } from "./migracion-sobre-operaciones.mjs"
 
 const contexto = baseConOperaciones("0047_caja_fila_sin_ubicacion.sql")
 
@@ -63,18 +63,7 @@ describe("la 0048 sobre una base con operaciones, pedidos y liquidaciones", () =
   const como = (authId, consulta, valores) => consultarComo(contexto.db, authId, consulta, valores)
   const r = async (authId, consulta, valores) => (await como(authId, consulta, valores)).rows[0].r
 
-  async function salidas() {
-    const { e } = contexto
-
-    return {
-      diario: await r(e.admin.authId, "select public.reporte_diario_de_caja() as r"),
-      medios: await r(e.admin.authId, "select public.reporte_medios_de_caja() as r"),
-      control: await r(e.admin.authId, "select public.control_de_liquidaciones() as r"),
-      avisos: await r(e.vendedor.authId, "select public.avisos_de_pedidos() as r"),
-      detalle: await r(e.vendedor.authId, "select public.detalle_de_pedido($1) as r", [pendiente.pedido_id]),
-      bandeja: await r(e.vendedor.authId, "select public.bandeja_de_pedidos('recibidos', 'todos') as r"),
-    }
-  }
+  const salidas = () => salidasDeLaAplicacion(contexto, pendiente.pedido_id)
 
   beforeAll(async () => {
     const { db, e } = contexto
@@ -91,13 +80,7 @@ describe("la 0048 sobre una base con operaciones, pedidos y liquidaciones", () =
     // Camión 02 entrega y cobra; Camión 01 factura.
     entrega = await crearVendedor(db, { empresa: e.empresa, ubicacion: e.camion2, permisos: ["pos", "orders-resolve"] })
 
-    const pedir = (forma, cobros) =>
-      r(
-        entrega.authId,
-        `select public.entregar_pedido(p_destino => $1, p_cliente_id => $2, p_items => $3::jsonb, p_forma_pago => $4,
-           p_cobros => $5::jsonb, p_fecha_vencimiento => $6, p_clave_idempotencia => $7) as r`,
-        [e.camion1, e.clienteId, JSON.stringify([{ producto_id: e.cargador.id, cantidad: 1 }]), forma, JSON.stringify(cobros), forma === "credito" ? "2030-01-01" : null, randomUUID()]
-      )
+    const pedir = pedirEntrega(contexto, entrega)
 
     const contado = await pedir("contado", [{ medio: "efectivo", monto: 115 }])
     const credito = await pedir("credito", [{ medio: "efectivo", monto: 40 }])

@@ -80,3 +80,25 @@ export async function empresaConTresUbicaciones(db, { nombre, tasaIsv, existenci
 
   return { admin, empresa, bodega, ruta, camion1, cargador, cliente, vendedor }
 }
+
+/* Lo que dice el libro de ese producto, sumando todos sus movimientos. */
+export async function totalDelLibro(db, producto) {
+  const r = await db.query(
+    `select coalesce(sum(cantidad), 0)::int as total
+       from movimientos_inventario where producto_id = $1`,
+    [producto]
+  )
+
+  return r.rows[0].total
+}
+
+/* Lo que dicen las celdas de ese producto, sumando todas sus ubicaciones. */
+export async function totalEnCeldas(db, producto) {
+  const r = await db.query(
+    `select coalesce(sum(cantidad), 0)::int as total
+       from inventario_ubicacion where producto_id = $1`,
+    [producto]
+  )
+
+  return r.rows[0].total
+}

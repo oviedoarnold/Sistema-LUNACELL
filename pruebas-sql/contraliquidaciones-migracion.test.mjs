@@ -11,7 +11,7 @@ import { describe, it, expect, beforeAll } from "vitest"
 
 import { aplicarMigracion, consultarComo } from "./arnes.mjs"
 import { crearVendedor } from "./fixtures.mjs"
-import { baseConOperaciones, venderComoLaVersionPublicada } from "./migracion-sobre-operaciones.mjs"
+import { baseConOperaciones, pedirEntrega, venderComoLaVersionPublicada } from "./migracion-sobre-operaciones.mjs"
 
 const contexto = baseConOperaciones("0049_cancelacion_pedidos_interubicacion.sql")
 
@@ -86,13 +86,7 @@ describe("la 0050 sobre una base con operaciones, pedidos, C1, liquidaciones y c
     // Camión 02 entrega y cobra; Camión 01 factura.
     const entrega = await crearVendedor(db, { empresa: e.empresa, ubicacion: e.camion2, permisos: ["pos", "orders-resolve"] })
 
-    const pedir = (forma, cobros) =>
-      r(
-        entrega.authId,
-        `select public.entregar_pedido(p_destino => $1, p_cliente_id => $2, p_items => $3::jsonb, p_forma_pago => $4,
-           p_cobros => $5::jsonb, p_fecha_vencimiento => $6, p_clave_idempotencia => $7) as r`,
-        [e.camion1, e.clienteId, JSON.stringify([{ producto_id: e.cargador.id, cantidad: 1 }]), forma, JSON.stringify(cobros), forma === "credito" ? "2030-01-01" : null, randomUUID()]
-      )
+    const pedir = pedirEntrega(contexto, entrega)
 
     const contado = await pedir("contado", [{ medio: "efectivo", monto: 115 }])
     const credito = await pedir("credito", [{ medio: "efectivo", monto: 40 }])

@@ -5,7 +5,7 @@ import Swal from "sweetalert2"
 import { AuthProvider } from "../context/AuthContext"
 import ProductProvider from "../context/ProductContext"
 import LocationsProvider from "../context/LocationsContext"
-import { renderizarPantalla } from "../test/pantallas"
+import { productosDeTraslado, renderizarPantalla } from "../test/pantallas"
 import { formatDateForDisplay, hora } from "../utils/format"
 import Transfers from "./Transfers"
 
@@ -24,10 +24,7 @@ vi.mock("../lib/supabase", () => ({
   observación, mande exactamente eso y muestre lo que la base respondió.
 */
 
-const PRODUCTOS = [
-  { id: "p1", code: "C-1", name: "Cargador", category: "Accesorios", price: 120, stock: 10, minStock: 1 },
-  { id: "p2", code: "C-2", name: "Cubo Iphone", category: "Accesorios", price: 100, stock: 6, minStock: 1 },
-]
+const PRODUCTOS = productosDeTraslado()
 
 const UBICACIONES = [
   { id: "bodega", name: "Lunacell Bodega", type: "bodega" },
