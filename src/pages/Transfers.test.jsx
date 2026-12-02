@@ -847,7 +847,14 @@ describe("Traslados: filtros y Cargar más", () => {
 
   const filas = () => within(tablaHistorial()).getAllByRole("row").slice(1)
 
-  const notaDe = (fila) => notaPorFecha.get(within(fila).getAllByRole("cell")[4].textContent)
+  /*
+    La fecha es la quinta celda. Se lee por posición y no buscando las
+    celdas por rol: con 50 filas eran más de 150 consultas de accesibilidad
+    por prueba, y en una máquina lenta pasaban del tiempo límite. Que la
+    tabla y sus filas se encuentren por rol lo siguen comprobando
+    tablaHistorial() y filas().
+  */
+  const notaDe = (fila) => notaPorFecha.get(fila.cells[4].textContent)
 
   const notas = () => filas().map(notaDe)
 
