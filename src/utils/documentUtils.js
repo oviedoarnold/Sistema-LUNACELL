@@ -15,9 +15,23 @@ const LETTER_HEIGHT_MM = 279.4
      la hoja se dibujaba a medio aparecer: algo más pequeña y transparente.
      En la copia no hay animaciones.
 
+  3. Sin conexión, la copia salía sin estilos ni logo. El marco de la copia
+     no lo controla el service worker, y vuelve a pedir a la red la hoja de
+     estilos y las imágenes que la página ya tiene. En la copia, cada hoja
+     propia va escrita dentro, en el mismo lugar, y cada imagen propia del
+     documento va como datos, sacada de la que la página ya cargó. Con
+     conexión el resultado es el mismo; sin ella, la copia ya no pide nada
+     a la red.
+
+     El texto de la hoja se pide desde la página, que sí controla el service
+     worker (sin red responde su caché). No se rearma con cssRules: Chrome
+     deja en blanco un atajo con var() —background: var(--charcoal)— cuando
+     otra propiedad lo pisa después, y el encabezado salía sin fondo. Si no
+     se puede pedir, se usa cssRules como último recurso.
+
   La pantalla no se toca: el PDF y la impresión salen siempre a tamaño real.
 */
-export function prepararCopiaParaCaptura(documento) {
+export function prepararCopiaParaCaptura(documento, elementoCopiado = null, original = globalThis.document) {
   for (const elemento of documento.querySelectorAll("[data-reduccion-de-vista]")) {
     elemento.style.removeProperty("transform")
     elemento.style.removeProperty("width")
@@ -27,6 +41,104 @@ export function prepararCopiaParaCaptura(documento) {
   const sinAnimaciones = documento.createElement("style")
   sinAnimaciones.textContent = "*, *::before, *::after { animation: none !important; transition: none !important; }"
   documento.head.appendChild(sinAnimaciones)
+
+  if (!original || original === documento) return undefined
+
+  const pendientes = [
+    ...escribirHojasPropias(documento, original),
+    ...incrustarImagenesPropias(elementoCopiado || documento, original),
+  ]
+
+  // html2canvas espera a onclone: así dibuja con las hojas escritas y las imágenes decodificadas.
+  return pendientes.length ? Promise.all(pendientes) : undefined
+}
+
+const reglasDe = (hoja) => {
+  try {
+    return Array.from(hoja.cssRules, (regla) => regla.cssText).join("\n")
+  } catch {
+    // Una hoja de otro origen (las fuentes) no deja leerse: se queda como enlace.
+    return null
+  }
+}
+
+const direccion = (ruta, base) => {
+  try {
+    return new URL(ruta, base).href
+  } catch {
+    return ""
+  }
+}
+
+function escribirHojasPropias(documento, original) {
+  const hojas = new Map()
+
+  for (const hoja of Array.from(original.styleSheets || [])) {
+    if (hoja.href && new URL(hoja.href).origin === original.location?.origin) hojas.set(hoja.href, hoja)
+  }
+
+  const textoDe = async (url) => {
+    try {
+      const respuesta = await globalThis.fetch(url)
+      if (respuesta.ok) return await respuesta.text()
+    } catch {
+      // Sin respuesta: se intenta con las reglas que la página ya tiene.
+    }
+    return reglasDe(hojas.get(url))
+  }
+
+  return Array.from(documento.querySelectorAll('link[rel="stylesheet"]'))
+    .map((enlace) => [enlace, direccion(enlace.getAttribute("href"), original.baseURI)])
+    .filter(([, url]) => hojas.has(url))
+    .map(async ([enlace, url]) => {
+      const css = await textoDe(url)
+      if (css === null) return
+
+      const estilo = documento.createElement("style")
+      estilo.textContent = css
+      enlace.replaceWith(estilo)
+    })
+}
+
+function imagenComoDatos(imagen, original) {
+  if (!imagen.complete || !imagen.naturalWidth) return null
+
+  try {
+    const lienzo = original.createElement("canvas")
+    lienzo.width = imagen.naturalWidth
+    lienzo.height = imagen.naturalHeight
+    const contexto = lienzo.getContext("2d")
+    if (!contexto) return null
+    contexto.drawImage(imagen, 0, 0)
+    return lienzo.toDataURL("image/png")
+  } catch {
+    return null
+  }
+}
+
+function incrustarImagenesPropias(raiz, original) {
+  const origen = original.location?.origin
+  const cargadas = new Map()
+  const decodificando = []
+
+  for (const imagen of Array.from(original.images || [])) {
+    const url = direccion(imagen.getAttribute("src"), original.baseURI)
+    if (url && !cargadas.has(url) && imagen.complete && imagen.naturalWidth) cargadas.set(url, imagen)
+  }
+
+  for (const copia of Array.from(raiz.querySelectorAll("img"))) {
+    const url = direccion(copia.getAttribute("src"), original.baseURI)
+    if (!url || !origen || new URL(url).origin !== origen || !cargadas.has(url)) continue
+
+    const datos = imagenComoDatos(cargadas.get(url), original)
+    if (!datos) continue
+
+    copia.removeAttribute("srcset")
+    copia.setAttribute("src", datos)
+    if (typeof copia.decode === "function") decodificando.push(copia.decode().catch(() => undefined))
+  }
+
+  return decodificando
 }
 
 

@@ -1,6 +1,15 @@
 import { useEffect, useRef, useState } from "react"
 import { Link } from "react-router-dom"
+import {
+  FaBoxes,
+  FaCashRegister,
+  FaExchangeAlt,
+  FaFileAlt,
+  FaGift,
+  FaHandHoldingUsd,
+} from "react-icons/fa"
 
+import LogoLunacell from "../components/LogoLunacell"
 import {
   CabeceraPublica,
   LlamadaAIngresar,
@@ -18,47 +27,41 @@ import "../styles/landing.css"
   ha definido, e inventarlo para llenar la página convertiría la portada en
   una promesa que el sistema no respalda.
 
-  El diseño visual definitivo —la paleta negro y dorado, el logotipo— llega
-  en su propia fase. La estructura de secciones queda tal cual para que ese
-  cambio sea de estilos y no de marcado.
+  Tampoco enseña nombres de ubicaciones ni otros datos de operación: es una
+  página pública. La portada la ocupa el emblema oficial, el mismo del
+  Sidebar, en negro y dorado.
 */
 
 const MODULOS = [
   {
-    icon: "📦",
-    tone: "ico-o",
-    title: "Inventario y catálogo",
-    text: "Productos con código, categoría, precio, costo y foto. El sistema avisa de lo que está bajo mínimo o agotado antes de que un cliente lo pida.",
+    Icono: FaCashRegister,
+    title: "Punto de venta y facturación",
+    text: "Ventas al contado o al crédito, en efectivo, con tarjeta o por enlace de pago. La numeración y el descuento de existencias los resuelve el sistema, y cada documento sale en PDF o impreso.",
   },
   {
-    icon: "🧾",
-    tone: "ico-b",
-    title: "Facturación",
-    text: "Punto de venta con carrito y búsqueda, al contado o al crédito. La numeración fiscal y el descuento de existencias los resuelve el sistema.",
+    Icono: FaFileAlt,
+    title: "Cotizaciones",
+    text: "Cotizaciones con fecha de vigencia, exportables en PDF y convertibles en venta sin volver a capturar los productos.",
   },
   {
-    icon: "📄",
-    tone: "ico-t",
-    title: "Cotizaciones en PDF",
-    text: "Cotizaciones con fecha de vigencia, exportables en PDF y convertibles en factura sin volver a capturar los productos.",
+    Icono: FaBoxes,
+    title: "Inventario por ubicación",
+    text: "Un solo catálogo con existencias propias en cada bodega, tienda y ruta. El sistema avisa de lo que está bajo mínimo o agotado.",
   },
   {
-    icon: "👥",
-    tone: "ico-p",
-    title: "Clientes y proveedores",
-    text: "RTN, teléfono, correo y dirección de cada cliente, que se completan solos al facturar. Y el directorio de quienes abastecen.",
+    Icono: FaExchangeAlt,
+    title: "Traslados y pedidos",
+    text: "La mercadería viaja entre ubicaciones con número de traslado y el destino confirma lo que recibe. Los pedidos entre ubicaciones quedan registrados con su liquidación.",
   },
   {
-    icon: "💳",
-    tone: "ico-a",
-    title: "Cuentas por cobrar",
-    text: "Las ventas al crédito quedan con su saldo a la vista. Cada abono lo descuenta y la factura pasa a cancelada sola cuando llega a cero.",
+    Icono: FaHandHoldingUsd,
+    title: "Clientes y cobros",
+    text: "RTN y datos de cada cliente, precios por cliente y ventas al crédito con su saldo a la vista. Cada abono lo descuenta.",
   },
   {
-    icon: "🏬",
-    tone: "ico-g",
-    title: "Ubicaciones",
-    text: "Bodegas, tiendas y camiones registrados como puntos de inventario. Es la base sobre la que cada lugar llevará sus propias existencias.",
+    Icono: FaGift,
+    title: "Regalías y reportes",
+    text: "Lo que se entrega sin cargo queda registrado con su motivo y su valor comercial, y el reporte diario resume lo vendido en el día.",
   },
 ]
 
@@ -66,7 +69,7 @@ const PASOS = [
   {
     n: "1",
     title: "Registra tus ubicaciones",
-    text: "La bodega, la tienda y cada camión quedan dados de alta como puntos de inventario independientes.",
+    text: "La bodega, la tienda y cada ruta quedan dadas de alta como puntos de inventario independientes.",
   },
   {
     n: "2",
@@ -78,17 +81,6 @@ const PASOS = [
     title: "Vende y cobra",
     text: "Tu equipo factura y cotiza; el inventario se descuenta solo y el panel resume el día, el mes y lo que falta por cobrar.",
   },
-]
-
-/*
-  Vista previa del panel. Muestra las ubicaciones que administra el sistema
-  —que son un dato real— y no cifras de ventas, que no lo serían.
-*/
-const UBICACIONES_DE_MUESTRA = [
-  { nombre: "Bodega Principal", tipo: "Bodega", tono: "o" },
-  { nombre: "Lunacell Store", tipo: "Tienda", tono: "b" },
-  { nombre: "Camión 01", tipo: "Camión", tono: "w" },
-  { nombre: "Camión 02", tipo: "Camión", tono: "g" },
 ]
 
 function Landing() {
@@ -155,7 +147,7 @@ function Landing() {
 
             <p className="lead" data-rise style={{ "--d": ".14s" }}>
               Inventario, facturación, cotizaciones, clientes y cobros en un
-              solo sistema, con cada bodega, tienda y camión registrado como su
+              solo sistema, con cada bodega, tienda y ruta registrada como su
               propio punto de inventario.
             </p>
 
@@ -173,31 +165,8 @@ function Landing() {
             </p>
           </div>
 
-          <div className="lp-mock" aria-hidden="true">
-            <div className="lp-mock-bar">
-              <i></i>
-              <i></i>
-              <i></i>
-              <span>ubicaciones</span>
-            </div>
-
-            <div className="lp-mock-body">
-              {UBICACIONES_DE_MUESTRA.map((ubicacion) => (
-                <div className={`lp-stat ${ubicacion.tono}`} key={ubicacion.nombre}>
-                  <span className="k">{ubicacion.tipo}</span>
-                  <span className="v lp-mock-nombre">{ubicacion.nombre}</span>
-                  <span className="d">Punto de inventario</span>
-                </div>
-              ))}
-            </div>
-
-            <div className="lp-mock-foot">
-              <div className="t">Un catálogo, varios lugares</div>
-              <p className="lp-mock-pie">
-                Cada ubicación lleva sus propias existencias sobre el mismo
-                catálogo de productos.
-              </p>
-            </div>
+          <div className="lp-emblema">
+            <LogoLunacell variante="emblemaGrande" className="lp-emblema-img" />
           </div>
         </div>
       </header>
@@ -214,16 +183,18 @@ function Landing() {
           </div>
 
           <div className="lp-grid">
-            {MODULOS.map((modulo, index) => (
+            {MODULOS.map(({ Icono, title, text }, index) => (
               <article
                 className="lp-card"
-                key={modulo.title}
+                key={title}
                 data-reveal
                 style={{ "--d": `${index * 0.07}s` }}
               >
-                <div className={`ico ${modulo.tone}`}>{modulo.icon}</div>
-                <h3>{modulo.title}</h3>
-                <p>{modulo.text}</p>
+                <div className="ico ico-marca" aria-hidden="true">
+                  <Icono />
+                </div>
+                <h3>{title}</h3>
+                <p>{text}</p>
               </article>
             ))}
           </div>

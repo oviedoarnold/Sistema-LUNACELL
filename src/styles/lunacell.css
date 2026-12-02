@@ -213,7 +213,8 @@ td.num,th.num{text-align:right;font-family:var(--font-mono);}
 .receipt{width:580px;max-width:100%;background:#fff;border-radius:14px;overflow:hidden;box-shadow:var(--shadow-lg);font-family:var(--font-body);color:var(--charcoal);} 
 .inv-header{background:var(--charcoal);background-image:radial-gradient(circle,rgba(255,255,255,.05) 1.5px,transparent 1.6px);background-size:16px 16px;padding:20px 24px 16px;display:flex;align-items:center;justify-content:space-between;gap:14px;} 
 .inv-header-left{display:flex;align-items:center;gap:12px;} 
-.inv-logo{width:46px;height:46px;border-radius:11px;background:var(--orange);display:flex;align-items:center;justify-content:center;font-size:22px;flex:none;} 
+/* Factura, cotización y comprobante provisional: el emblema oficial, el mismo del Sidebar. Por debajo de unos 88px su texto deja de leerse. */
+.inv-header .inv-logo-oficial{width:88px;height:88px;flex:none;}
 .inv-company-name{font-family:var(--font-display);font-size:19px;color:#fff;letter-spacing:.3px;line-height:1.2;} 
 .inv-company-addr{font-size:11px;color:#C9CFD3;margin-top:2px;line-height:1.4;} 
 .inv-doc-type{text-align:right;} 
@@ -285,8 +286,8 @@ td.num,th.num{text-align:right;font-family:var(--font-mono);}
 .anular-aviso{margin:0 0 14px;font-size:13.5px;color:var(--charcoal);}
 .anular-dinero{border:none;margin:12px 0 0;padding:0;display:flex;flex-direction:column;gap:8px;}
 .anular-dinero legend{font-weight:600;margin-bottom:6px;}
-.anular-dinero label{display:flex;align-items:flex-start;gap:10px;cursor:pointer;}
-.anular-dinero label span{display:flex;flex-direction:column;}
+.anular-dinero label{display:grid;grid-template-columns:auto 1fr;column-gap:10px;align-items:start;cursor:pointer;}
+.anular-dinero label b,.anular-dinero label small{grid-column:2;}
 .anular-dinero small{color:var(--steel);font-size:12.5px;}
 .anular-dinero .hint{margin:2px 0 0;font-size:12.5px;color:var(--steel);}
 .sale-total{font-family:var(--font-mono);font-weight:700;font-size:15px;color:var(--orange-dark);} 

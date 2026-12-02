@@ -23,12 +23,18 @@
   Pide sitio: por debajo de unos 88px su texto deja de leerse y se
   convierte en manchas. Donde no quepa, el símbolo con el nombre aparte
   sigue siendo la forma correcta.
+
+  emblemaGrande es el mismo emblema a 600px, sacado del original
+  (src/assets/Lunacell-logo2.jpeg) con el mismo recorte circular. El de
+  256px se veía borroso en la portada de la página pública, que lo muestra
+  hasta a 300px en pantallas de doble densidad.
 */
 
 const ARCHIVOS = {
   completo: "/brand/lunacell-logo-transparent.png",
   simbolo: "/brand/lunacell-simbolo.png",
   emblema: "/brand/lunacell-emblema.png",
+  emblemaGrande: "/brand/lunacell-emblema-portada.webp",
 }
 
 function LogoLunacell({ variante = "completo", alto, className = "" }) {

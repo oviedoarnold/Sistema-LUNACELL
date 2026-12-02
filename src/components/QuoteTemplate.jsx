@@ -1,5 +1,6 @@
 
 import { formatMoney } from "../utils/format"
+import LogoLunacell from "./LogoLunacell"
 /*
   Sin datos de la empresa el encabezado sale vacío, y así debe ser: el
   sistema se vende a varias, y un documento con el nombre y la dirección de
@@ -68,9 +69,7 @@ function QuoteTemplate({ quote }) {
       {/* ENCABEZADO */}
       <div className="inv-header">
         <div className="inv-header-left">
-          <div className="inv-logo">
-            📱
-          </div>
+          <LogoLunacell variante="emblema" className="inv-logo-oficial" />
 
           <div>
             <div className="inv-company-name">

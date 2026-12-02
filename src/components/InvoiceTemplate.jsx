@@ -7,6 +7,7 @@ import { formatDocumentNumber } from "../utils/fiscal"
 
 import { formatMoney } from "../utils/format"
 import RegaliasDelDocumento from "./documents/RegaliasDelDocumento"
+import LogoLunacell from "./LogoLunacell"
 import { etiquetaDelCargo, tasaValida, textoDePorcentaje, textoDeTasas } from "../utils/mediosDePago"
 
 /*
@@ -88,9 +89,7 @@ function InvoiceTemplate({
     <div className="receipt document-letter">
       <div className="inv-header">
         <div className="inv-header-left">
-          <div className="inv-logo">
-            📱
-          </div>
+          <LogoLunacell variante="emblema" className="inv-logo-oficial" />
 
           <div>
             <div className="inv-company-name">

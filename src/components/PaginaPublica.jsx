@@ -20,6 +20,10 @@ export const LEMA = "Accesorios que marcan la diferencia."
 export const BAJADA = "ACCESORIOS PARA CELULARES"
 
 /*
+  La cabecera y el pie llevan el emblema oficial, el mismo del Sidebar. En
+  la cabecera mide 48px y su texto no se lee, por eso el nombre va escrito
+  al lado; en el pie mide 88px y basta solo.
+
   fija deja la cabecera con sombra desde el principio. La portada la activa
   al desplazarse; el recorrido, que no tiene hero, la lleva puesta.
 */
@@ -28,7 +32,7 @@ export function CabeceraPublica({ fija = false, children = null }) {
     <nav className={fija ? "lp-nav is-stuck" : "lp-nav"}>
       <div className="wrap">
         <Link to="/" className="lp-brand">
-          <LogoLunacell variante="simbolo" className="lp-mark" />
+          <LogoLunacell variante="emblema" className="lp-mark" />
           <span>
             <b>{EMPRESA}</b>
             <span>{BAJADA}</span>
@@ -50,12 +54,8 @@ export function PiePublico() {
   return (
     <footer className="lp-footer">
       <div className="wrap">
-        <div className="lp-brand">
-          <LogoLunacell variante="simbolo" className="lp-mark" />
-          <span>
-            <b>{EMPRESA}</b>
-          </span>
-        </div>
+        {/* A este tamaño el emblema ya se lee con su nombre y su lema: no se repiten al lado. */}
+        <LogoLunacell variante="emblema" className="lp-pie-emblema" />
         <p>
           © {new Date().getFullYear()} {EMPRESA} · {LEMA}
         </p>
