@@ -285,8 +285,8 @@ td.num,th.num{text-align:right;font-family:var(--font-mono);}
 .anular-aviso{margin:0 0 14px;font-size:13.5px;color:var(--charcoal);}
 .anular-dinero{border:none;margin:12px 0 0;padding:0;display:flex;flex-direction:column;gap:8px;}
 .anular-dinero legend{font-weight:600;margin-bottom:6px;}
-.anular-dinero label{display:flex;align-items:flex-start;gap:10px;cursor:pointer;}
-.anular-dinero label span{display:flex;flex-direction:column;}
+.anular-dinero label{display:grid;grid-template-columns:auto 1fr;column-gap:10px;align-items:start;cursor:pointer;}
+.anular-dinero label b,.anular-dinero label small{grid-column:2;}
 .anular-dinero small{color:var(--steel);font-size:12.5px;}
 .anular-dinero .hint{margin:2px 0 0;font-size:12.5px;color:var(--steel);}
 .sale-total{font-family:var(--font-mono);font-weight:700;font-size:15px;color:var(--orange-dark);} 

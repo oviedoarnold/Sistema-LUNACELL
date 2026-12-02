@@ -138,10 +138,8 @@ function AnularVentaModal({ venta, ubicacion, moneda = "L", razon = null, onCerr
                     checked={tratamiento === opcion.id}
                     onChange={() => setTratamiento(opcion.id)}
                   />
-                  <span>
-                    <b>{opcion.etiqueta}</b>
-                    <small>{opcion.ayuda}</small>
-                  </span>
+                  <b>{opcion.etiqueta}</b>
+                  <small>{opcion.ayuda}</small>
                 </label>
               ))}
               <p className="hint">Anular no registra que el dinero se devolvió.</p>
