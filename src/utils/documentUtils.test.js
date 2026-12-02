@@ -142,6 +142,90 @@ describe("prepararCopiaParaCaptura", () => {
   })
 })
 
+/*
+  Sin conexión, la copia que dibuja html2canvas no puede pedir nada a la
+  red: su marco no lo controla el service worker. Las hojas propias van
+  escritas dentro y las imágenes propias como datos. Lo que no es propio
+  (las fuentes de otro origen, imágenes ajenas) se deja como estaba.
+*/
+describe("prepararCopiaParaCaptura sin conexión", () => {
+  const ORIGEN = "https://lunacell.prueba"
+
+  const copiaCon = (html) => {
+    const copia = document.implementation.createHTMLDocument("")
+    copia.head.innerHTML = html
+    return copia
+  }
+
+  const paginaCon = ({ hojas = [], imagenes = [] } = {}) => ({
+    styleSheets: hojas,
+    images: imagenes,
+    baseURI: `${ORIGEN}/pos`,
+    location: { origin: ORIGEN },
+    createElement: () => ({
+      getContext: () => ({ drawImage: vi.fn() }),
+      toDataURL: () => "data:image/png;base64,EMBLEMA",
+    }),
+  })
+
+  const hoja = (ruta, reglas) => ({ href: `${ORIGEN}${ruta}`, cssRules: reglas.map((cssText) => ({ cssText })) })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it("escribe dentro de la copia el texto de la hoja propia, en lugar del enlace", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, text: async () => ".inv-header{background:var(--charcoal)}" })))
+    const copia = copiaCon('<link rel="stylesheet" href="/assets/index.css">')
+
+    await prepararCopiaParaCaptura(copia, null, paginaCon({ hojas: [hoja("/assets/index.css", [".x{}"])] }))
+
+    expect(copia.querySelector('link[rel="stylesheet"]')).toBeNull()
+    expect([...copia.head.querySelectorAll("style")].map((e) => e.textContent)).toContain(".inv-header{background:var(--charcoal)}")
+    expect(fetch).toHaveBeenCalledWith(`${ORIGEN}/assets/index.css`)
+  })
+
+  it("si no puede pedir la hoja, usa las reglas que la página ya tiene", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => { throw new TypeError("sin red") }))
+    const copia = copiaCon('<link rel="stylesheet" href="/assets/index.css">')
+
+    await prepararCopiaParaCaptura(copia, null, paginaCon({ hojas: [hoja("/assets/index.css", [".a{color:red}", ".b{color:blue}"])] }))
+
+    expect([...copia.head.querySelectorAll("style")].map((e) => e.textContent)).toContain([".a{color:red}", ".b{color:blue}"].join("\n"))
+  })
+
+  it("deja como enlace la hoja de otro origen", async () => {
+    vi.stubGlobal("fetch", vi.fn())
+    const copia = copiaCon('<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Oswald">')
+
+    await prepararCopiaParaCaptura(copia, null, paginaCon({ hojas: [{ href: "https://fonts.googleapis.com/css2?family=Oswald", cssRules: [] }] }))
+
+    expect(copia.querySelector('link[rel="stylesheet"]')).not.toBeNull()
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it("pasa a datos la imagen propia ya cargada y deja intacta la ajena", async () => {
+    const copia = document.implementation.createHTMLDocument("")
+    copia.body.innerHTML = '<div class="receipt"><img src="/brand/lunacell-emblema.png"><img src="https://otro.sitio/foto.png"></div>'
+    const cargada = (src) => ({ getAttribute: () => src, complete: true, naturalWidth: 256, naturalHeight: 256 })
+
+    await prepararCopiaParaCaptura(copia, copia.querySelector(".receipt"), paginaCon({ imagenes: [cargada("/brand/lunacell-emblema.png"), cargada("https://otro.sitio/foto.png")] }))
+
+    const [propia, ajena] = copia.querySelectorAll("img")
+    expect(propia.getAttribute("src")).toBe("data:image/png;base64,EMBLEMA")
+    expect(ajena.getAttribute("src")).toBe("https://otro.sitio/foto.png")
+  })
+
+  it("no toca una imagen que la página todavía no cargó", async () => {
+    const copia = document.implementation.createHTMLDocument("")
+    copia.body.innerHTML = '<img src="/brand/lunacell-emblema.png">'
+
+    await prepararCopiaParaCaptura(copia, null, paginaCon({ imagenes: [{ getAttribute: () => "/brand/lunacell-emblema.png", complete: false, naturalWidth: 0 }] }))
+
+    expect(copia.querySelector("img").getAttribute("src")).toBe("/brand/lunacell-emblema.png")
+  })
+})
+
 describe("printDocumentOnePage", () => {
   let ventana
   let escrito
