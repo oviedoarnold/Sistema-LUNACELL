@@ -23,15 +23,27 @@ describe("Landing · identidad", () => {
     El logo oficial sustituyo al emoji provisional. Se comprueba por su
     texto alternativo, que es lo que oye quien no ve la imagen.
   */
-  it("muestra el logo oficial en la cabecera y en el pie", () => {
+  it("muestra el logo oficial en la cabecera, la portada y el pie", () => {
     renderLanding()
 
     const logos = screen.getAllByAltText("LunaCell & Asociados")
 
-    expect(logos.length).toBe(2)
+    expect(logos.length).toBe(3)
     logos.forEach((logo) =>
       expect(logo.getAttribute("src")).toContain("/brand/")
     )
+  })
+
+  /*
+    El emblema oficial en las tres: la cabecera y el pie con el archivo del
+    Sidebar, la portada con su versión de 600px, sacada del mismo original.
+  */
+  it("la cabecera, la portada y el pie usan el emblema del Sidebar", () => {
+    const { container } = renderLanding()
+
+    expect(container.querySelector(".lp-nav img")).toHaveAttribute("src", "/brand/lunacell-emblema.png")
+    expect(container.querySelector(".lp-hero img")).toHaveAttribute("src", "/brand/lunacell-emblema-portada.webp")
+    expect(container.querySelector(".lp-footer img")).toHaveAttribute("src", "/brand/lunacell-emblema.png")
   })
 
   it("se presenta como LUNACELL & ASOCS.", () => {
@@ -107,15 +119,29 @@ describe("Landing · nada inventado", () => {
   })
 
   /*
-    La vista previa del panel enseña las ubicaciones que el sistema
-    administra de verdad, en vez de cifras de relleno.
+    La portada es pública: no enseña nombres de ubicaciones. Los que
+    mostraba la vista previa anterior eran de demostración y ya no
+    coincidían con los de la empresa.
   */
-  it("la vista previa muestra las ubicaciones reales", () => {
+  it("no muestra nombres de ubicaciones", () => {
+    const { container } = renderLanding()
+
+    expect(container.textContent).not.toMatch(/Bodega Principal|Lunacell Store|Lunacell Bodega|Camión 0\d|Ruta (local|gira)/i)
+  })
+
+  // Los seis módulos que el sistema tiene publicados hoy.
+  it("lista los módulos que el sistema hace hoy", () => {
     renderLanding()
 
-    expect(screen.getByText("Bodega Principal")).toBeInTheDocument()
-    expect(screen.getByText("Lunacell Store")).toBeInTheDocument()
-    expect(screen.getByText("Camión 01")).toBeInTheDocument()
-    expect(screen.getByText("Camión 02")).toBeInTheDocument()
+    const titulos = screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent)
+
+    expect(titulos).toEqual(expect.arrayContaining([
+      "Punto de venta y facturación",
+      "Cotizaciones",
+      "Inventario por ubicación",
+      "Traslados y pedidos",
+      "Clientes y cobros",
+      "Regalías y reportes",
+    ]))
   })
 })

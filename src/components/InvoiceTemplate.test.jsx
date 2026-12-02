@@ -159,3 +159,21 @@ describe("InvoiceTemplate · factura fiscal", () => {
     expect(screen.getByText(/detalle de factura/i)).toBeInTheDocument()
   })
 })
+
+/*
+  El encabezado lleva el emblema oficial, el mismo archivo del Sidebar, en
+  lugar del emoji que hacía de logo. El nombre de la empresa sigue escrito
+  aparte: es un dato del documento, no parte de la imagen.
+*/
+describe("Factura: logo oficial en el encabezado", () => {
+  it("muestra el emblema del Sidebar y conserva el nombre de la empresa", () => {
+    const { container } = render(<InvoiceTemplate sale={BASE} />)
+
+    const logo = container.querySelector(".inv-header img")
+
+    expect(logo).toHaveAttribute("src", "/brand/lunacell-emblema.png")
+    expect(logo).toHaveAttribute("alt", "LunaCell & Asociados")
+    expect(container.querySelector(".inv-company-name")).toHaveTextContent("LUNACELL")
+    expect(container.textContent).not.toContain("📱")
+  })
+})

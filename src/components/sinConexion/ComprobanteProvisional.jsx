@@ -1,6 +1,7 @@
 import { formatMoney } from "../../utils/format"
 import { totalesDe } from "../../lib/sinConexion/venta"
 import { cargoDeCobros, etiquetaDelCargo, textoDeTasas } from "../../utils/mediosDePago"
+import LogoLunacell from "../LogoLunacell"
 
 /*
   El comprobante de una venta hecha sin conexión.
@@ -35,7 +36,7 @@ function ComprobanteProvisional({ venta, empresa = {}, vistaPrevia = false }) {
     <div className="receipt document-letter comprobante-provisional">
       <div className="inv-header">
         <div className="inv-header-left">
-          <div className="inv-logo">📱</div>
+          <LogoLunacell variante="emblema" className="inv-logo-oficial" />
 
           <div>
             <div className="inv-company-name">{empresa.nombre || ""}</div>
