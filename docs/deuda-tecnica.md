@@ -209,6 +209,13 @@ símbolo del logo aprobado sobre el negro de marca, sin inventar nada.
 sin referencias se pueden borrar en cualquier momento; lo demás necesita
 que alguien decida cómo se ve.
 
+**Resuelto en la limpieza de identidad (2026-12).** La imagen de Open
+Graph pasó a `public/og-image.png` (1200×630, el emblema oficial en negro y
+dorado), `404.html` y `offline.html` llevan el emblema y la paleta de
+LUNACELL —la de sin conexión, con el emblema dentro de la página para no
+depender de la caché— y se borraron `og-image.svg` e `icono.svg`. Queda
+solo `public/icons.svg`, sin referencias, que no se tocó.
+
 ---
 
 ## El abono directo sobre una factura se retira — **CxC-2.1 descartado**

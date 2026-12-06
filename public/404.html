@@ -6,27 +6,28 @@
 <meta name="robots" content="noindex">
 <title>Página no encontrada · LUNACELL</title>
 <style>
-  :root{--charcoal:#23272A;--orange:#E8590C;--paper:#fff;--steel:#5C6B78;--line:#E4DCCB}
+  /* La identidad de LUNACELL: negro con el dorado del logo, como la portada. */
+  :root{--negro:#000;--carbon:#181A1D;--oro:#C89C32;--oro-hover:#A97C18;--oro-claro:#D6B45A;
+    --papel:#fff;--gris:#4C5158;--linea:#DDE0E4}
   *{box-sizing:border-box}
   body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px;
-    background:var(--charcoal);
-    background-image:radial-gradient(circle,rgba(255,255,255,.05) 1.6px,transparent 1.7px);
-    background-size:18px 18px;
-    font-family:'Source Sans 3','Segoe UI',system-ui,sans-serif;color:var(--charcoal)}
-  .card{background:var(--paper);border-radius:18px;box-shadow:0 16px 40px rgba(35,39,42,.3);
+    background:var(--negro);
+    background-image:radial-gradient(60% 55% at 50% 40%,rgba(200,156,50,.20),transparent 70%);
+    font-family:'Source Sans 3','Segoe UI',system-ui,sans-serif;color:var(--carbon)}
+  .card{background:var(--papel);border-radius:18px;box-shadow:0 16px 40px rgba(0,0,0,.45);
     width:100%;max-width:420px;padding:34px 28px;text-align:center}
-  .mark{width:56px;height:56px;border-radius:14px;background:var(--orange);
-    display:flex;align-items:center;justify-content:center;font-size:28px;margin:0 auto 18px}
+  .marca{display:block;width:88px;height:88px;margin:0 auto 16px}
   .codigo{font-family:'IBM Plex Mono','Consolas',monospace;font-size:13px;letter-spacing:.14em;
-    text-transform:uppercase;color:var(--steel);margin:0 0 6px}
+    text-transform:uppercase;color:#8A6414;margin:0 0 6px}
   h1{font-family:'Oswald','Arial Narrow',sans-serif;font-size:25px;margin:0 0 10px}
-  p{color:var(--steel);font-size:15.5px;line-height:1.6;margin:0 0 22px}
+  p{color:var(--gris);font-size:15.5px;line-height:1.6;margin:0 0 22px}
   .acciones{display:flex;flex-direction:column;gap:10px}
   a{display:block;padding:13px;border-radius:10px;text-decoration:none;font-weight:600;font-size:15.5px}
-  .primaria{background:var(--orange);color:#fff}
-  .primaria:hover{background:#C44D0A}
-  .secundaria{border:1.5px solid var(--line);color:var(--charcoal)}
-  .secundaria:hover{background:#FAF6EF}
+  .primaria{background:var(--oro);color:var(--carbon)}
+  .primaria:hover{background:var(--oro-hover);color:var(--papel)}
+  .secundaria{border:1.5px solid var(--linea);color:var(--carbon)}
+  .secundaria:hover{border-color:var(--oro-claro)}
+  a:focus-visible{outline:3px solid #8A6414;outline-offset:2px}
   @media (max-width:480px){
     .card{padding:26px 20px}
     h1{font-size:22px}
@@ -35,7 +36,7 @@
 </head>
 <body>
   <div class="card">
-    <div class="mark">📱</div>
+    <img class="marca" src="/brand/lunacell-emblema.png" width="88" height="88" alt="LunaCell & Asociados">
     <p class="codigo">Error 404</p>
     <h1>Esta página no existe</h1>
     <p>
