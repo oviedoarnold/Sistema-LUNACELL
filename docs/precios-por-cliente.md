@@ -5,9 +5,17 @@ especial, vale el precio general del catálogo.
 
 ## Reglas
 
-- **Los cambia solo un administrador**, en Clientes, y se guardan con
-  `guardar_precios_de_cliente()`: la lista completa, todo o nada. Un producto no se
-  repite (`precios_por_cliente_unico`).
+- **Los cambia quien puede editar clientes** (0057): el administrador, o un usuario
+  activo con el permiso «Clientes». El contador, no. Se cambian en Clientes y se guardan
+  con `guardar_precios_de_cliente()`: la lista completa, todo o nada. Un producto no se
+  repite (`precios_por_cliente_unico`). Solo se agregan productos que ya existen: no se
+  crean productos ni se tocan costos o precios generales.
+- **Quién puso cada precio** queda en `actualizado_por`: el último usuario que creó el
+  precio o cambió su importe. Guardar la misma lista no lo cambia. No es un historial:
+  no guarda importes anteriores ni quién quitó un precio. Los precios anteriores a la
+  0057 lo tienen vacío.
+- **Dos personas guardando el mismo cliente a la vez:** la segunda espera a la primera
+  y prevalece la última; su lista queda tal como la envió y reemplaza la anterior.
 - **El servidor decide el precio de cada venta** con `precio_de_venta()`. No llega del
   navegador.
 - **Sin cliente registrado se usa el precio general**, también con un nombre escrito a

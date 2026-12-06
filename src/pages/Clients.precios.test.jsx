@@ -62,8 +62,12 @@ describe("Clientes: productos y precios especiales", () => {
     expect(screen.getByLabelText(/precio especial de cemento gris/i)).toHaveValue(200)
   })
 
-  it("busca, agrega, edita y elimina, y guarda la lista completa", async () => {
-    const { falso } = await renderClientes()
+  // 0057: el vendedor con permiso de Clientes tiene la misma sección que el administrador.
+  it.each([
+    ["el administrador", {}],
+    ["un vendedor con permiso de Clientes", { rolDelUsuario: "vendedor", permisosDelUsuario: ["clients"] }],
+  ])("%s busca, agrega, edita y elimina, y guarda la lista completa", async (_, usuario) => {
+    const { falso } = await renderClientes(usuario)
 
     await abrirFerremax()
 
@@ -181,20 +185,33 @@ describe("Clientes: productos y precios especiales", () => {
     expect(falso.datos.clientes).toHaveLength(cuantos + 1)
   })
 
-  it("un vendedor los consulta, pero no puede cambiarlos", async () => {
-    const { falso } = await renderClientes({ rolDelUsuario: "vendedor", permisosDelUsuario: ["clients"] })
-
+  it("un vendedor con permiso de Clientes no ve el aviso de solo administrador", async () => {
+    await renderClientes({ rolDelUsuario: "vendedor", permisosDelUsuario: ["clients"] })
     await abrirFerremax()
 
-    expect(screen.getByText("Cemento gris")).toBeInTheDocument()
-    expect(screen.getByText(/solo un administrador/i)).toBeInTheDocument()
+    expect(screen.queryByText(/solo un administrador/i)).not.toBeInTheDocument()
+    expect(screen.getByPlaceholderText(/buscar producto/i)).toBeInTheDocument()
+    expect(screen.getByLabelText(/precio especial de cemento gris/i)).toBeEnabled()
+  })
+
+  it("un vendedor con permiso de Clientes agrega precios a un cliente nuevo", async () => {
+    const { falso } = await renderClientes({ rolDelUsuario: "vendedor", permisosDelUsuario: ["clients"] })
+
+    fireEvent.click(screen.getByRole("button", { name: /nuevo cliente/i }))
+    await screen.findByRole("heading", { name: /productos y precios especiales/i })
+
+    expect(screen.getByPlaceholderText(/buscar producto/i)).toBeInTheDocument()
+    expect(llamadas(falso)).toHaveLength(0)
+  })
+
+  // El contador consulta: no abre el cliente para editarlo y no hay a dónde llamar.
+  it("el contador no puede cambiarlos: no edita ni crea clientes", async () => {
+    const { falso } = await renderClientes({ rolDelUsuario: "contador", permisosDelUsuario: ["clients"] })
+
+    expect(screen.getByText("Ferremax")).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: /editar/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: /nuevo cliente/i })).not.toBeInTheDocument()
     expect(screen.queryByPlaceholderText(/buscar producto/i)).not.toBeInTheDocument()
-    expect(screen.queryByLabelText(/precio especial de/i)).not.toBeInTheDocument()
-    expect(screen.queryByRole("button", { name: /quitar/i })).not.toBeInTheDocument()
-
-    guardar()
-
-    await waitFor(() => expect(screen.queryByRole("button", { name: /guardar cliente/i })).not.toBeInTheDocument())
     expect(llamadas(falso)).toHaveLength(0)
   })
 

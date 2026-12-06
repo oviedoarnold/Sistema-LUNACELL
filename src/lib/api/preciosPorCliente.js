@@ -2,8 +2,10 @@ import { supabase } from "../supabase"
 
 /*
   Precios especiales por cliente (0042). Los lee cualquiera de la empresa, y los
-  cambia un administrador con guardar_precios_de_cliente(), que reemplaza la lista
-  completa en una transacción. El precio de cada venta lo decide el servidor.
+  cambia quien puede editar clientes (0057: el administrador o el permiso de
+  Clientes) con guardar_precios_de_cliente(), que reemplaza la lista completa en
+  una transacción y anota quién puso cada precio. El precio de cada venta lo
+  decide el servidor.
 */
 
 const FILAS_POR_PAGINA = 1000

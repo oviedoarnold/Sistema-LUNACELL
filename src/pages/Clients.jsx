@@ -19,7 +19,15 @@ function Clients() {
   const { clients = [], cargando, addClient, updateClient } = useContext(ClientsContext)
 
   // El contador consulta: sin alta ni edición (0036).
-  const { soloLectura, isAdmin } = useAuth()
+  const { soloLectura, isAdmin, hasPermission, permissions } = useAuth()
+
+  /*
+    Los precios especiales los cambia quien puede editar clientes (0057): el
+    administrador o quien tiene el permiso de Clientes. El contador, no. Sin
+    conexión hasPermission solo concede el punto de venta, así que aquí no se
+    editan. Es la misma regla que aplica la base.
+  */
+  const puedeCambiarPrecios = !soloLectura && (isAdmin || hasPermission(permissions.CLIENTS))
   const { products = [], company } = useContext(ProductContext) || {}
   const [search, setSearch] = useState("")
   const [modalOpen, setModalOpen] = useState(false)
@@ -78,7 +86,7 @@ function Clients() {
       return
     }
 
-    const conPrecios = isAdmin && !precios.cargando && !precios.fallo
+    const conPrecios = puedeCambiarPrecios && !precios.cargando && !precios.fallo
     const problema = conPrecios ? problemaDePrecios(precios.filas) : null
 
     if (problema) {
@@ -205,12 +213,12 @@ function Clients() {
             </FormField>
           </div>
 
-          {(isAdmin || form.id) && (
+          {(puedeCambiarPrecios || form.id) && (
             <PreciosEspeciales
               filas={precios.filas}
               onCambiar={(filas) => setPrecios((actual) => ({ ...actual, filas }))}
               productos={products}
-              editable={isAdmin}
+              editable={puedeCambiarPrecios}
               cargando={precios.cargando}
               fallo={precios.fallo}
               moneda={company?.currency}
