@@ -144,6 +144,7 @@ sql_paths = [
   "./migrations/0055_precio_de_regalias.sql",
   "./migrations/0056_recepcion_de_traslados.sql",
   "./migrations/0057_precios_especiales_vendedores.sql",
+  "./migrations/0058_saldos_iniciales_cuentas_por_cobrar.sql",
   "./seed.sql",
 ]
 
