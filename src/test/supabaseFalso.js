@@ -79,6 +79,7 @@ const LLAVE_HACIA = {
   ventas: "venta_id",
   cotizaciones: "cotizacion_id",
   traslados: "traslado_id",
+  saldos_iniciales_cliente: "saldo_inicial_id",
 }
 
 function llaveHacia(tablaPadre) {
