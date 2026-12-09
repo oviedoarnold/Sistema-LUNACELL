@@ -9,6 +9,7 @@ import PageHeader from "../components/crud/PageHeader"
 import SearchInput from "../components/crud/SearchInput"
 import DetalleDeCuenta from "../components/receivables/DetalleDeCuenta"
 import ModalDeCobro from "../components/receivables/ModalDeCobro"
+import EtiquetaSaldoInicial from "../components/receivables/EtiquetaSaldoInicial"
 
 import { cuentasPorCobrar, deudaTotalDeLasCuentas } from "../utils/cuentasPorCobrar"
 import { registrarPagoCliente } from "../lib/api/cobros"
@@ -28,7 +29,13 @@ import { formatMoney } from "../utils/format"
   junta es la presentación y el cobro.
 */
 function Receivables() {
-  const { sales = [], cargando, refrescarVentas } = useContext(SalesContext)
+  const {
+    sales = [],
+    saldosIniciales = [],
+    errorSaldosIniciales = "",
+    cargando,
+    refrescarVentas,
+  } = useContext(SalesContext)
   const { clients = [] } = useContext(ClientsContext)
   const { company, refrescarEmpresa } = useContext(ProductContext)
 
@@ -63,10 +70,17 @@ function Receivables() {
   */
   const [claveDelCobro, setClaveDelCobro] = useState(null)
 
+  // Facturas a crédito y saldos iniciales (0058): una sola cuenta por cliente.
   const cuentas = useMemo(
-    () => cuentasPorCobrar(sales, clients),
-    [sales, clients]
+    () => cuentasPorCobrar(sales, clients, saldosIniciales),
+    [sales, clients, saldosIniciales]
   )
+
+  /*
+    Sin los saldos iniciales la deuda que se ve está incompleta, y el reparto que
+    haría el servidor no sería el que se enseña: no se cobra hasta poder leerlos.
+  */
+  const sinSaldosIniciales = Boolean(errorSaldosIniciales)
 
   const cuentasVisibles = useMemo(
     () =>
@@ -156,6 +170,13 @@ function Receivables() {
         </p>
       )}
 
+      {sinSaldosIniciales && (
+        <p className="precios-especiales-aviso" role="alert">
+          No se pudieron cargar los saldos iniciales: la deuda que se muestra puede
+          estar incompleta y no se puede abonar. Vuelve a abrir la pantalla.
+        </p>
+      )}
+
       <div className="historial-totales">
         <div className="historial-total">
           <span className="historial-total-label">Clientes con deuda</span>
@@ -191,6 +212,7 @@ function Receivables() {
           <thead>
             <tr>
               <th scope="col">Cliente</th>
+              <th scope="col" className="celda-numero">Saldo inicial</th>
               <th scope="col">Facturas pendientes</th>
               <th scope="col" className="celda-numero">Deuda total</th>
               <th></th>
@@ -206,6 +228,19 @@ function Receivables() {
                   <span className="product-cat">
                     {cuenta.rtn || cuenta.telefono || "—"}
                   </span>
+                </td>
+
+                <td className="celda-numero">
+                  {cuenta.saldoInicialPendiente > 0 ? (
+                    <>
+                      <EtiquetaSaldoInicial />
+                      <span className="cxc-facturas">
+                        {formatMoney(cuenta.saldoInicialPendiente, moneda)}
+                      </span>
+                    </>
+                  ) : (
+                    <span className="celda-secundaria">—</span>
+                  )}
                 </td>
 
                 <td>
@@ -240,6 +275,7 @@ function Receivables() {
                       <button
                         className="btn btn-primary btn-sm"
                         onClick={() => abrirCobro(cuenta)}
+                        disabled={sinSaldosIniciales}
                       >
                         <FaHandHoldingUsd aria-hidden="true" />
                         Abonar
@@ -263,7 +299,7 @@ function Receivables() {
             <EmptyState
               Icono={FaCheckCircle}
               titulo="Nadie debe nada"
-              descripcion="Cuando una venta al crédito quede con saldo, su cliente aparecerá aquí."
+              descripcion="Cuando una venta al crédito quede con saldo, o se registre un saldo inicial, su cliente aparecerá aquí."
             />
           ))}
       </div>
@@ -298,13 +334,14 @@ function Receivables() {
 */
 function mostrarResumen(pago, moneda) {
   const lineas = pago.aplicaciones
-    .map(
-      (aplicacion) =>
-        `${aplicacion.numero}: ${formatMoney(aplicacion.aplicado, moneda)}` +
-        (aplicacion.saldoPosterior > 0
-          ? ` · queda ${formatMoney(aplicacion.saldoPosterior, moneda)}`
-          : " · cancelada")
-    )
+    .map((aplicacion) => {
+      const esSaldo = aplicacion.tipo === "saldo_inicial"
+      let resto = esSaldo ? " · cancelado" : " · cancelada"
+
+      if (aplicacion.saldoPosterior > 0) resto = ` · queda ${formatMoney(aplicacion.saldoPosterior, moneda)}`
+
+      return `${esSaldo ? "Saldo inicial" : aplicacion.numero}: ${formatMoney(aplicacion.aplicado, moneda)}${resto}`
+    })
     .join("\n")
 
   const saldado = pago.saldoPosterior <= 0

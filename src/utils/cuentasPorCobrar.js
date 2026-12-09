@@ -49,6 +49,8 @@ function porAntiguedad(una, otra) {
 
 function aFacturaPendiente(venta) {
   return {
+    tipo: "factura",
+    clave: venta.id,
     ventaId: venta.id,
     numero: venta.invoiceNumber,
     correlativo: Number(venta.correlativo || 0),
@@ -63,6 +65,32 @@ function aFacturaPendiente(venta) {
 }
 
 /*
+  Un saldo inicial (0058) con algo pendiente: deuda de antes de LUNACELL. Se cobra
+  antes que cualquier factura, y entre saldos, por fecha de corte e id: el mismo
+  orden que registrar_pago_cliente().
+*/
+const debeSaldoInicial = (saldo) => saldo?.estado === "vigente" && Number(saldo.pendiente) > 0
+
+function porFechaDeCorte(uno, otro) {
+  const fecha = String(uno.fechaCorte).localeCompare(String(otro.fechaCorte))
+
+  return fecha !== 0 ? fecha : String(uno.id).localeCompare(String(otro.id))
+}
+
+const aSaldoPendiente = (saldo) => ({
+  tipo: "saldo_inicial",
+  clave: saldo.id,
+  saldoInicialId: saldo.id,
+  numero: "Saldo inicial",
+  fechaCorte: saldo.fechaCorte,
+  referencia: saldo.referencia,
+  ubicacionId: saldo.ubicacionId,
+  total: saldo.monto,
+  abonado: saldo.abonado,
+  saldo: saldo.pendiente,
+})
+
+/*
   Agrupa por cliente y devuelve una cuenta por cada uno que deba algo.
 
   Se agrupa por clientId y no por nombre: dos clientes pueden llamarse
@@ -70,8 +98,9 @@ function aFacturaPendiente(venta) {
   Toda venta a crédito tiene cliente —la base lo exige con un check—, así
   que no hace falta un grupo para los que no lo tengan.
 */
-export function cuentasPorCobrar(ventas = [], clientes = []) {
+export function cuentasPorCobrar(ventas = [], clientes = [], saldosIniciales = []) {
   const porCliente = new Map()
+  const saldosPorCliente = new Map()
 
   for (const venta of ventas) {
     if (!cuentaParaLaDeuda(venta)) continue
@@ -87,6 +116,16 @@ export function cuentasPorCobrar(ventas = [], clientes = []) {
     porCliente.get(clienteId).push(venta)
   }
 
+  // Un cliente que solo debe su saldo inicial también tiene cuenta, sin facturas.
+  for (const saldo of saldosIniciales) {
+    if (!debeSaldoInicial(saldo)) continue
+
+    if (!porCliente.has(saldo.clienteId)) porCliente.set(saldo.clienteId, [])
+    if (!saldosPorCliente.has(saldo.clienteId)) saldosPorCliente.set(saldo.clienteId, [])
+
+    saldosPorCliente.get(saldo.clienteId).push(saldo)
+  }
+
   const fichaDe = new Map(
     clientes.map((cliente) => [cliente.id, cliente])
   )
@@ -95,7 +134,9 @@ export function cuentasPorCobrar(ventas = [], clientes = []) {
 
   for (const [clienteId, suyas] of porCliente) {
     const facturas = suyas.sort(porAntiguedad).map(aFacturaPendiente)
+    const saldos = (saldosPorCliente.get(clienteId) || []).sort(porFechaDeCorte).map(aSaldoPendiente)
     const ficha = fichaDe.get(clienteId)
+    const sumar = (lista) => redondear(lista.reduce((suma, x) => suma + x.saldo, 0))
 
     cuentas.push({
       clienteId,
@@ -110,16 +151,20 @@ export function cuentasPorCobrar(ventas = [], clientes = []) {
       rtn: ficha?.rtn || suyas[0]?.rtn || "",
       telefono: ficha?.phone || "",
 
-      deudaTotal: redondear(
-        facturas.reduce((suma, factura) => suma + factura.saldo, 0)
-      ),
+      deudaTotal: sumar([...saldos, ...facturas]),
 
+      saldoInicialPendiente: sumar(saldos),
+      deudaDeFacturas: sumar(facturas),
       facturasPendientes: facturas.length,
 
-      /* La más antigua es la que el reparto va a cobrar primero. */
+      /* La factura más antigua: después de los saldos iniciales, es la primera que se cobra. */
       masAntigua: facturas[0] || null,
 
+      saldosIniciales: saldos,
       facturas,
+
+      // Todo lo que se debe, en el orden en que se cobra.
+      obligaciones: [...saldos, ...facturas],
     })
   }
 
@@ -150,14 +195,14 @@ export function deudaTotalDeLasCuentas(cuentas = []) {
 /*
   Lo que se le aplicaría a cada factura si el pago entrara ahora.
 
-  Es la misma regla que corre en el motor —la más vieja primero, hasta
-  donde alcance—, pero calculada aquí solo para enseñarla antes de
+  Es la misma regla que corre en el motor —los saldos iniciales primero y
+  después la factura más vieja, hasta donde alcance—, pero calculada aquí solo para enseñarla antes de
   confirmar. No decide nada: el reparto que vale es el que devuelve
   registrar_pago_cliente(), y la pantalla muestra ese cuando llega.
 
   Se llama "previa" a propósito, para que nadie la confunda con el reparto.
 */
-export function previaDelReparto(facturas = [], monto) {
+export function previaDelReparto(obligaciones = [], monto) {
   let restante = redondear(monto)
 
   if (!Number.isFinite(restante) || restante <= 0) {
@@ -166,19 +211,21 @@ export function previaDelReparto(facturas = [], monto) {
 
   const previa = []
 
-  for (const factura of facturas) {
+  for (const obligacion of obligaciones) {
     if (restante <= 0) break
 
-    const aplicado = Math.min(restante, factura.saldo)
+    const aplicado = Math.min(restante, obligacion.saldo)
 
     if (aplicado <= 0) continue
 
     previa.push({
-      ventaId: factura.ventaId,
-      numero: factura.numero,
+      tipo: obligacion.tipo || "factura",
+      clave: obligacion.clave ?? obligacion.ventaId,
+      ventaId: obligacion.ventaId ?? null,
+      numero: obligacion.numero,
       aplicado: redondear(aplicado),
-      saldoAnterior: factura.saldo,
-      saldoPosterior: redondear(factura.saldo - aplicado),
+      saldoAnterior: obligacion.saldo,
+      saldoPosterior: redondear(obligacion.saldo - aplicado),
     })
 
     restante = redondear(restante - aplicado)

@@ -4,6 +4,7 @@ import { useBloqueoDeActualizacion } from "../../hooks/useBloqueoDeActualizacion
 import SelectorDeMedios, { AvisoDeMedios } from "../pagos/SelectorDeMedios"
 import ModalShell from "../forms/ModalShell"
 import FormField from "../forms/FormField"
+import EtiquetaSaldoInicial from "./EtiquetaSaldoInicial"
 import { formatMoney } from "../../utils/format"
 import { previaDelReparto } from "../../utils/cuentasPorCobrar"
 import {
@@ -51,8 +52,9 @@ function ModalDeCobro({
   const previa = useMemo(() => {
     if (!Number.isFinite(montoNumero) || montoNumero <= 0) return []
 
-    return previaDelReparto(cuenta.facturas, Math.min(montoNumero, cuenta.deudaTotal))
-  }, [cuenta.facturas, cuenta.deudaTotal, montoNumero])
+    // Saldos iniciales primero y después las facturas: el orden del motor.
+    return previaDelReparto(cuenta.obligaciones || cuenta.facturas, Math.min(montoNumero, cuenta.deudaTotal))
+  }, [cuenta.obligaciones, cuenta.facturas, cuenta.deudaTotal, montoNumero])
 
   /*
     Estas dos comprobaciones son cortesía, no seguridad: evitan un viaje
@@ -145,6 +147,15 @@ function ModalDeCobro({
             {cuenta.facturasPendientes}
           </strong>
         </div>
+
+        {cuenta.saldoInicialPendiente > 0 && (
+          <div className="cxc-resumen-dato">
+            <span className="cxc-resumen-label">Saldo inicial pendiente</span>
+            <strong className="cxc-resumen-valor">
+              {formatMoney(cuenta.saldoInicialPendiente, moneda)}
+            </strong>
+          </div>
+        )}
       </div>
 
       {/*
@@ -244,8 +255,8 @@ function ModalDeCobro({
 
             <ul className="cxc-previa-lista">
               {previa.map((linea) => (
-                <li key={linea.ventaId} className="cxc-previa-fila">
-                  <span className="celda-codigo">{linea.numero}</span>
+                <li key={linea.clave} className="cxc-previa-fila">
+                  {linea.tipo === "saldo_inicial" ? <EtiquetaSaldoInicial /> : <span className="celda-codigo">{linea.numero}</span>}
 
                   <span className="cxc-previa-monto">
                     {formatMoney(linea.aplicado, moneda)}
@@ -254,7 +265,7 @@ function ModalDeCobro({
                   <span className="cxc-previa-resto">
                     {linea.saldoPosterior > 0
                       ? `queda ${formatMoney(linea.saldoPosterior, moneda)}`
-                      : "queda cancelada"}
+                      : linea.tipo === "saldo_inicial" ? "queda cancelado" : "queda cancelada"}
                   </span>
                 </li>
               ))}
