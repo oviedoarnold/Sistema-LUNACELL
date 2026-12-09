@@ -46,7 +46,8 @@ function SalesProvider({ children }) {
 
     let vigente = true
 
-    Promise.allSettled([traerVentas(), traerSaldosIniciales()]).then(([ventas, saldos]) => {
+    // allSettled no se rechaza: el resultado de cada lectura se mira abajo.
+    void Promise.allSettled([traerVentas(), traerSaldosIniciales()]).then(([ventas, saldos]) => {
       if (!vigente) return
 
       if (ventas.status === "fulfilled") {
