@@ -243,3 +243,32 @@ describe("los pedidos y las liquidaciones", () => {
     expect(csv).toContain("LIQ-000001")
   })
 })
+
+describe("los abonos a saldos iniciales (0058)", () => {
+  const conSaldoInicial = {
+    ...REPORTE,
+    abonos: [
+      ...REPORTE.abonos,
+      {
+        id: "asi-1", fecha: "2026-03-10T21:00:00.000Z", numero: "Saldo inicial", tipo: "saldo_inicial",
+        fecha_corte: "2026-02-28", fecha_venta: "2026-02-28T18:00:00.000Z",
+        ubicacion: "Camión 01", cobrador: "Chofer Uno", cliente: "Ferremax", monto: 300,
+      },
+    ],
+  }
+
+  it("no tienen venta: en lugar de su fecha llevan la fecha de corte", () => {
+    const { filas } = seccion("abonos", conSaldoInicial)
+    const fila = filas.find((f) => f.clave === "asi-1")
+
+    expect(fila.celdas[1]).toBe("Saldo inicial")
+    expect(fila.celdas[2]).toBe("Corte 28/02/2026")
+    expect(fila.celdas[7]).toBe(300)
+  })
+
+  it("los abonos a facturas siguen mostrando la fecha de su venta", () => {
+    const { filas } = seccion("abonos", conSaldoInicial)
+
+    expect(filas.find((f) => f.clave === "a-1").celdas[2]).toMatch(/01\/02\/2026/)
+  })
+})

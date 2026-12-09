@@ -308,3 +308,21 @@ describe("ventasRecientes", () => {
     expect(ventas.map((v) => v.id)).toEqual(["vieja", "nueva"])
   })
 })
+
+describe("saldoPorCobrar con saldos iniciales (0058)", () => {
+  const credito = { paymentType: "credito", type: "credito", status: "pendiente", total: 1000, payments: [{ amount: 250 }] }
+
+  it("suma lo pendiente de las facturas y de los saldos iniciales vigentes", () => {
+    const saldos = [
+      { estado: "vigente", pendiente: 1200.1 },
+      { estado: "vigente", pendiente: 0.2 },
+      { estado: "anulado", pendiente: 5000 },
+    ]
+
+    expect(saldoPorCobrar([credito], saldos)).toBe(1950.3)
+  })
+
+  it("sin saldos iniciales, la cifra es la de siempre", () => {
+    expect(saldoPorCobrar([credito])).toBe(saldoPorCobrar([credito], []))
+  })
+})

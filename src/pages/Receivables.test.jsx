@@ -457,7 +457,9 @@ describe("registrar el cobro", () => {
 
     const [funcion, argumentos] = rpc.mock.calls[0]
 
-    expect(funcion).toBe("registrar_pago_con_medios")
+    // Desde la 0058 el cobro pasa por registrar_abono_de_cuenta, que
+    // reparte primero el saldo inicial y después las facturas.
+    expect(funcion).toBe("registrar_abono_de_cuenta")
     expect(Object.keys(argumentos).sort()).toEqual([
       "p_clave_idempotencia",
       "p_cliente_id",

@@ -8,6 +8,7 @@ import {
   conFormaDeApp,
   crearVenta,
 } from "../lib/api/ventas"
+import { traerSaldosIniciales } from "../lib/api/saldosIniciales"
 
 import { hasEnoughStock } from "../utils/cart"
 import { EVENTO_VENTAS_SINCRONIZADAS } from "../lib/sinConexion/eventos"
@@ -26,6 +27,14 @@ function SalesProvider({ children }) {
   const [empresaCargada, setEmpresaCargada] = useState(null)
   const [error, setError] = useState("")
 
+  /*
+    Los saldos iniciales (0058) son deuda igual que las facturas a crédito, así
+    que se cargan y se refrescan con ellas: una cuenta no se enseña a medias. Si
+    no se pudieron leer, se dice (errorSaldosIniciales) en vez de callarlo.
+  */
+  const [saldosIniciales, setSaldosIniciales] = useState([])
+  const [errorSaldosIniciales, setErrorSaldosIniciales] = useState("")
+
   const empresaId = user?.empresa_id
 
   const cargando = Boolean(empresaId) && empresaCargada !== empresaId
@@ -37,19 +46,26 @@ function SalesProvider({ children }) {
 
     let vigente = true
 
-    traerVentas()
-      .then((lista) => {
-        if (!vigente) return
+    // allSettled no se rechaza: el resultado de cada lectura se mira abajo.
+    void Promise.allSettled([traerVentas(), traerSaldosIniciales()]).then(([ventas, saldos]) => {
+      if (!vigente) return
 
-        setFilas(lista)
+      if (ventas.status === "fulfilled") {
+        setFilas(ventas.value)
         setError("")
-      })
-      .catch((problema) => {
-        if (vigente) setError(problema.message)
-      })
-      .finally(() => {
-        if (vigente) setEmpresaCargada(empresaId)
-      })
+      } else {
+        setError(ventas.reason.message)
+      }
+
+      if (saldos.status === "fulfilled") {
+        setSaldosIniciales(saldos.value)
+        setErrorSaldosIniciales("")
+      } else {
+        setErrorSaldosIniciales(saldos.reason.message)
+      }
+
+      setEmpresaCargada(empresaId)
+    })
 
     return () => {
       vigente = false
@@ -66,9 +82,20 @@ function SalesProvider({ children }) {
     [filas, company]
   )
 
-  const refrescarVentas = useCallback(async () => {
-    setFilas(await traerVentas())
+  const refrescarSaldosIniciales = useCallback(async () => {
+    try {
+      setSaldosIniciales(await traerSaldosIniciales())
+      setErrorSaldosIniciales("")
+    } catch (problema) {
+      setErrorSaldosIniciales(problema.message)
+    }
   }, [])
+
+  const refrescarVentas = useCallback(async () => {
+    const [lista] = await Promise.all([traerVentas(), refrescarSaldosIniciales()])
+
+    setFilas(lista)
+  }, [refrescarSaldosIniciales])
 
   /*
     Las ventas que sincroniza el modo sin conexión las registra el servidor
@@ -282,6 +309,10 @@ function SalesProvider({ children }) {
 
       refrescarVentas,
       counters,
+
+      saldosIniciales,
+      errorSaldosIniciales,
+      refrescarSaldosIniciales,
     }),
     [
       sales,
@@ -292,6 +323,9 @@ function SalesProvider({ children }) {
       getSaleByInvoiceNumber,
       refrescarVentas,
       counters,
+      saldosIniciales,
+      errorSaldosIniciales,
+      refrescarSaldosIniciales,
     ]
   )
 

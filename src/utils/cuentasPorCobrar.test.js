@@ -269,3 +269,72 @@ describe("la previa del reparto", () => {
     expect(previaDelReparto(facturas, Number.NaN)).toEqual([])
   })
 })
+
+describe("los saldos iniciales (0058)", () => {
+  const saldo = (extra = {}) => ({
+    id: "s1",
+    clienteId: "c1",
+    ubicacionId: "u1",
+    monto: 15000,
+    abonado: 3000,
+    pendiente: 12000,
+    fechaCorte: "2026-11-30",
+    referencia: "Cuaderno",
+    estado: "vigente",
+    ...extra,
+  })
+
+  it("un cliente que solo debe su saldo inicial también tiene cuenta", () => {
+    const [cuenta] = cuentasPorCobrar([], [{ id: "c9", name: "Solo saldo" }], [saldo({ clienteId: "c9" })])
+
+    expect(cuenta.nombre).toBe("Solo saldo")
+    expect(cuenta.deudaTotal).toBe(12000)
+    expect(cuenta.saldoInicialPendiente).toBe(12000)
+    expect(cuenta.deudaDeFacturas).toBe(0)
+    expect(cuenta.facturasPendientes).toBe(0)
+    expect(cuenta.masAntigua).toBeNull()
+  })
+
+  it("la deuda total junta saldo y facturas, y el saldo va primero", () => {
+    const [cuenta] = cuentasPorCobrar([venta({ total: 5000 })], [], [saldo()])
+
+    expect(cuenta.deudaTotal).toBe(17000)
+    expect(cuenta.obligaciones.map((o) => o.tipo)).toEqual(["saldo_inicial", "factura"])
+    expect(cuenta.obligaciones[0]).toMatchObject({ clave: "s1", numero: "Saldo inicial", saldo: 12000 })
+  })
+
+  it("los saldos anulados o ya pagados no cuentan", () => {
+    const cuentas = cuentasPorCobrar([], [], [saldo({ estado: "anulado" }), saldo({ id: "s2", pendiente: 0 })])
+
+    expect(cuentas).toEqual([])
+  })
+
+  it("entre saldos del mismo cliente se cobra primero el corte más antiguo", () => {
+    const [cuenta] = cuentasPorCobrar(
+      [],
+      [],
+      [saldo({ id: "s2", ubicacionId: "u2", fechaCorte: "2026-12-01", pendiente: 100 }), saldo({ pendiente: 200 })]
+    )
+
+    expect(cuenta.saldosIniciales.map((s) => s.clave)).toEqual(["s1", "s2"])
+  })
+
+  it("la previa reparte primero el saldo y después la factura más vieja", () => {
+    const [cuenta] = cuentasPorCobrar([venta({ total: 5000 })], [], [saldo()])
+
+    const previa = previaDelReparto(cuenta.obligaciones, 14000)
+
+    expect(previa).toEqual([
+      { tipo: "saldo_inicial", clave: "s1", ventaId: null, numero: "Saldo inicial", aplicado: 12000, saldoAnterior: 12000, saldoPosterior: 0 },
+      { tipo: "factura", clave: "v1", ventaId: "v1", numero: "FAC-00001", aplicado: 2000, saldoAnterior: 5000, saldoPosterior: 3000 },
+    ])
+  })
+
+  it("sin saldos iniciales, la cuenta es la de siempre", () => {
+    const [sin] = cuentasPorCobrar([venta()], [])
+    const [con] = cuentasPorCobrar([venta()], [], [])
+
+    expect(con).toEqual(sin)
+    expect(sin.deudaTotal).toBe(1000)
+  })
+})

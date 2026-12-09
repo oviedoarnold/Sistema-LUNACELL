@@ -44,10 +44,17 @@ export function ventasDelMes(sales = [], mes = new Date()) {
 
 /*
   Lo que queda por cobrar es el saldo, no el total facturado:
-  getSaleBalance ya descuenta los abonos registrados.
+  getSaleBalance ya descuenta los abonos registrados. Desde la 0058 suma
+  también lo pendiente de los saldos iniciales vigentes, que es deuda de
+  antes de LUNACELL; uno anulado ya no se debe.
 */
-export function saldoPorCobrar(sales = []) {
-  return sales.reduce((suma, venta) => suma + getSaleBalance(venta), 0)
+export function saldoPorCobrar(sales = [], saldosIniciales = []) {
+  const deVentas = sales.reduce((suma, venta) => suma + getSaleBalance(venta), 0)
+  const deSaldos = saldosIniciales
+    .filter((saldo) => saldo.estado === "vigente")
+    .reduce((suma, saldo) => suma + Number(saldo.pendiente || 0), 0)
+
+  return Math.round((deVentas + deSaldos) * 100) / 100
 }
 
 /*

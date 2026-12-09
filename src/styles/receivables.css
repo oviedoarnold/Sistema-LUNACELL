@@ -157,3 +157,91 @@
     min-width: 0;
   }
 }
+
+/* ── SALDO INICIAL (0058) ────────────────────────────────── */
+
+/*
+  Una etiqueta y no un código: un saldo inicial no es una factura y no debe
+  poder confundirse con un número de documento. Dorado legible sobre claro.
+*/
+.etiqueta-saldo-inicial {
+  display: inline-block;
+  padding: 1px 8px;
+  border: 1px solid var(--lc-gold-400);
+  border-radius: 999px;
+  background: var(--primary-soft);
+  color: var(--primary-text);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.3px;
+  white-space: nowrap;
+}
+
+.cxc-fila-saldo-inicial td {
+  background: var(--primary-soft);
+}
+
+/* La sección del cliente: los saldos registrados y el formulario para uno nuevo. */
+.saldo-inicial-nota {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.saldo-inicial-tarjeta {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--lc-gold-400);
+  border-radius: var(--radius-sm, 8px);
+}
+
+.saldo-inicial-cifras {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-2);
+  margin: 0;
+}
+
+.saldo-inicial-cifras div {
+  display: grid;
+  gap: 2px;
+}
+
+.saldo-inicial-cifras dt {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.saldo-inicial-cifras dd {
+  margin: 0;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.saldo-inicial-acciones {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.saldo-inicial-historial {
+  margin: 0;
+  padding-left: var(--space-4);
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.saldo-inicial-confirmacion {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  font-size: 13px;
+}
+
+@media (max-width: 520px) {
+  .saldo-inicial-cifras {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

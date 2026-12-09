@@ -47,7 +47,7 @@ function Dashboard() {
   const { products = [], cargando: cargandoProductos } =
     useContext(ProductContext)
 
-  const { sales = [], cargando: cargandoVentas } = useContext(SalesContext)
+  const { sales = [], saldosIniciales = [], cargando: cargandoVentas } = useContext(SalesContext)
   const { clients = [] } = useContext(ClientsContext)
 
   /*
@@ -58,13 +58,13 @@ function Dashboard() {
     () => ({
       hoy: ventasDelDia(sales),
       mes: ventasDelMes(sales),
-      porCobrar: saldoPorCobrar(sales),
+      porCobrar: saldoPorCobrar(sales, saldosIniciales),
       variacion: variacionFrenteAAyer(sales),
       porDia: ventasPorDia(sales),
       masVendidos: productosMasVendidos(sales),
       recientes: ventasRecientes(sales),
     }),
-    [sales]
+    [sales, saldosIniciales]
   )
 
   const deInventario = useMemo(
@@ -162,7 +162,7 @@ function Dashboard() {
           valor={money(deVentas.porCobrar)}
           Icono={FaCreditCard}
           tono="warn"
-          detalle="Saldo de ventas a crédito"
+          detalle="Ventas a crédito y saldos iniciales"
         />
 
         <StatCard

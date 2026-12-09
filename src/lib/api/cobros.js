@@ -34,6 +34,7 @@ const MOTIVOS = {
   LM002: "medios-no-suman",
   LM005: "clave-reusada",
   LM007: "porcentaje-cambiado",
+  LS010: "version-anterior",
 }
 
 export class ErrorDeCobro extends Error {
@@ -45,8 +46,14 @@ export class ErrorDeCobro extends Error {
   }
 }
 
+/*
+  Desde la 0058 un abono también puede ir a un saldo inicial: llega con tipo
+  «saldo_inicial», sin venta y con «Saldo inicial» donde iría el número.
+*/
 const aAplicacionDeApp = (fila) => ({
-  ventaId: fila.venta_id,
+  tipo: fila.tipo === "saldo_inicial" ? "saldo_inicial" : "factura",
+  ventaId: fila.venta_id ?? null,
+  saldoInicialId: fila.saldo_inicial_id ?? null,
   numero: fila.numero_factura,
   correlativo: Number(fila.correlativo || 0),
   aplicado: Number(fila.monto_aplicado),
@@ -90,10 +97,12 @@ export async function registrarPagoCliente(
     p_nota: nota,
   }
 
-  // Con medios de pago, registrar_pago_con_medios() (0039) hace lo mismo y los guarda.
-  const { data, error } = cobros.length
-    ? await supabase.rpc("registrar_pago_con_medios", { ...argumentos, p_cobros: cobros })
-    : await supabase.rpc("registrar_pago_cliente", argumentos)
+  /*
+    registrar_abono_de_cuenta() (0058) es registrar_pago_con_medios() avisando que
+    esta versión muestra los saldos iniciales: sin ese aviso, la base no le cobra a
+    un cliente que tiene uno (LS010), porque la versión anterior no lo enseña.
+  */
+  const { data, error } = await supabase.rpc("registrar_abono_de_cuenta", { ...argumentos, p_cobros: cobros })
 
   if (error) {
     const motivo = MOTIVOS[error.code]
