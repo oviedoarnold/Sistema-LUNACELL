@@ -1,7 +1,7 @@
 import { useContext, useMemo, useState } from "react"
 import { FaPen, FaPlus, FaSearch, FaUsers } from "react-icons/fa"
 import Swal from "sweetalert2"
-import { ClientsContext, ProductContext } from "../context/contexts"
+import { ClientsContext, LocationsContext, ProductContext, SalesContext } from "../context/contexts"
 import { useAuth } from "../hooks/useAuth"
 import EmptyState from "../components/crud/EmptyState"
 import PageHeader from "../components/crud/PageHeader"
@@ -12,6 +12,9 @@ import ModalShell from "../components/forms/ModalShell"
 import PreciosEspeciales from "../components/clients/PreciosEspeciales"
 import { problemaDePrecios } from "../utils/preciosPorCliente"
 import { guardarPreciosDeCliente, traerPreciosDeCliente } from "../lib/api/preciosPorCliente"
+import SaldosIniciales from "../components/clients/SaldosIniciales"
+import { registrarSaldoInicial } from "../lib/api/saldosIniciales"
+import { borradorVacio, confirmarMontoAlto, facturasPendientesDe, montoDelTexto, pideConfirmacion, problemaDelSaldoInicial } from "../utils/saldosIniciales"
 
 const emptyForm = { id: null, name: "", rtn: "", phone: "", address: "", email: "" }
 
@@ -29,6 +32,15 @@ function Clients() {
   */
   const puedeCambiarPrecios = !soloLectura && (isAdmin || hasPermission(permissions.CLIENTS))
   const { products = [], company } = useContext(ProductContext) || {}
+
+  /*
+    Saldo inicial de cuentas por cobrar (0058): solo el administrador lo registra,
+    corrige o anula. Los saldos llegan con las ventas, que es donde se cobran.
+  */
+  const conSaldosIniciales = isAdmin && !soloLectura
+  const { sales = [], saldosIniciales = [], refrescarSaldosIniciales } = useContext(SalesContext) || {}
+  const { locations = [] } = useContext(LocationsContext) || {}
+  const [borrador, setBorrador] = useState(borradorVacio)
   const [search, setSearch] = useState("")
   const [modalOpen, setModalOpen] = useState(false)
   const [form, setForm] = useState(emptyForm)
@@ -59,12 +71,14 @@ function Clients() {
 
   const openNew = () => {
     setForm(emptyForm)
+    setBorrador(borradorVacio())
     setPrecios({ filas: [], leidas: [], cargando: false, fallo: false })
     setModalOpen(true)
   }
 
   const openEdit = async (client) => {
     setForm({ ...emptyForm, ...client })
+    setBorrador(borradorVacio())
     setPrecios({ filas: [], leidas: [], cargando: true, fallo: false })
     setModalOpen(true)
 
@@ -94,6 +108,18 @@ function Clients() {
       return
     }
 
+    // El saldo inicial se revisa antes de guardar nada: así un dato mal escrito no deja el cliente a medias.
+    const montoDelSaldo = montoDelTexto(borrador.monto)
+    const conSaldo = conSaldosIniciales && borrador.monto.trim() !== ""
+    const problemaDelSaldo = conSaldo ? problemaDelSaldoInicial({ ...borrador, monto: montoDelSaldo }) : null
+
+    if (problemaDelSaldo) {
+      Swal.fire({ icon: "warning", title: "Revisa el saldo inicial", text: problemaDelSaldo })
+      return
+    }
+
+    if (conSaldo && !(await confirmarMontoAlto(montoDelSaldo, company?.currency, "registrar"))) return
+
     setGuardando(true)
     try {
       let clienteId = form.id
@@ -108,6 +134,8 @@ function Clients() {
         await guardarPreciosDeCliente(clienteId, precios.filas)
       }
 
+      if (conSaldo && clienteId && !(await registrarElSaldo(clienteId, montoDelSaldo, !form.id))) return
+
       setModalOpen(false)
       setForm(emptyForm)
       Swal.fire({ icon: "success", title: form.id ? "Cliente actualizado" : "Cliente agregado" })
@@ -116,6 +144,37 @@ function Clients() {
     } finally {
       setGuardando(false)
     }
+  }
+
+  /*
+    El cliente ya quedó guardado. Si el saldo falla, se dice así y la ventana sigue
+    abierta, ya en modo edición: «Guardar cliente» reintenta con la misma clave, sin
+    duplicar el cliente ni el saldo.
+  */
+  async function registrarElSaldo(clienteId, monto, esNuevo) {
+    try {
+      await registrarSaldoInicial({
+        clienteId,
+        ubicacionId: borrador.ubicacionId,
+        monto,
+        fechaCorte: borrador.fechaCorte,
+        referencia: borrador.referencia.trim(),
+        clave: borrador.clave,
+        confirmarMontoAlto: pideConfirmacion(monto),
+      })
+    } catch (fallo) {
+      Swal.fire({
+        icon: "error",
+        title: esNuevo ? "El cliente fue creado, pero su saldo inicial no se registró" : "El saldo inicial no se registró",
+        text: `${fallo.message} Revisa los datos y pulsa «Guardar cliente» para intentarlo otra vez.`,
+      })
+
+      return false
+    } finally {
+      await refrescarSaldosIniciales?.()
+    }
+
+    return true
   }
 
   return (
@@ -222,6 +281,18 @@ function Clients() {
               cargando={precios.cargando}
               fallo={precios.fallo}
               moneda={company?.currency}
+            />
+          )}
+
+          {conSaldosIniciales && (
+            <SaldosIniciales
+              saldos={form.id ? saldosIniciales.filter((s) => s.clienteId === form.id) : []}
+              ubicaciones={locations}
+              borrador={borrador}
+              onCambiarBorrador={setBorrador}
+              facturasPendientes={form.id ? facturasPendientesDe(sales, form.id) : null}
+              moneda={company?.currency}
+              onCambio={refrescarSaldosIniciales}
             />
           )}
         </ModalShell>
