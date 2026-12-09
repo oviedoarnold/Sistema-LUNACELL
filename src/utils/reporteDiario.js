@@ -11,6 +11,7 @@ import { textoDelTratamiento } from "./anulacion"
 import { formatMoney } from "./format"
 import { etiquetaDelMedio, textoDeMedios } from "./mediosDePago"
 import { ESTADO_DE_LIQUIDACION, METODOS } from "./liquidaciones"
+import { fechaDeCorte } from "./saldosIniciales"
 
 const ZONA = "America/Tegucigalpa"
 
@@ -221,7 +222,17 @@ export function seccionesDelReporte(reporte) {
       columnas: [texto("Fecha del abono"), texto("Factura"), texto("Fecha de la venta"), texto("Ubicación"), texto("Cobró"), texto("Cliente"), texto("Medio de pago"), dinero("Monto")],
       filas: reporte.abonos.map((a) => ({
         clave: a.id,
-        celdas: [fechaYHoraEnHonduras(a.fecha), a.numero, fechaYHoraEnHonduras(a.fecha_venta), a.ubicacion, a.cobrador, a.cliente, textoDeMedios(medios.por_abono[a.id]) || SIN_MEDIO, a.monto],
+        // Un abono a un saldo inicial (0058) no tiene venta: se muestra su fecha de corte.
+        celdas: [
+          fechaYHoraEnHonduras(a.fecha),
+          a.numero,
+          a.tipo === "saldo_inicial" ? `Corte ${fechaDeCorte(a.fecha_corte)}` : fechaYHoraEnHonduras(a.fecha_venta),
+          a.ubicacion,
+          a.cobrador,
+          a.cliente,
+          textoDeMedios(medios.por_abono[a.id]) || SIN_MEDIO,
+          a.monto,
+        ],
       })),
     },
     {
