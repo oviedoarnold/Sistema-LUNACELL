@@ -17,7 +17,8 @@ const contexto = baseConOperaciones("0057_precios_especiales_vendedores.sql")
 const MIGRACION = "0058_saldos_iniciales_cuentas_por_cobrar.sql"
 const TABLAS = ["pagos", "abonos", "movimientos_inventario", "traslados", "precios_por_cliente"]
 const NUEVAS = ["saldos_iniciales_cliente", "abonos_saldo_inicial", "cambios_saldo_inicial"]
-const REEMPLAZADAS = ["registrar_pago_cliente", "guardar_cobros_de_pago", "reporte_diario", "reporte_medios_de_pago"]
+const REEMPLAZADAS = ["registrar_pago_cliente", "guardar_cobros_de_pago", "registrar_devolucion_de_venta", "reporte_diario", "reporte_medios_de_pago"]
+const DEVOLUCION = "registrar_devolucion_de_venta(uuid,text,jsonb,uuid,text)"
 
 const filas = async (consulta, valores) => (await contexto.db.query(consulta, valores)).rows
 const como = (authId, consulta, valores) => filaComo(contexto.db, authId, consulta, valores)
@@ -118,6 +119,22 @@ describe("la 0058 sobre una base con ventas a crédito y cobros", () => {
         .map(({ firma, prosecdef, provolatile, acl, dueno }) => ({ firma, prosecdef, provolatile, acl, dueno }))
 
     expect(atributos(await funciones())).toEqual(atributos(funcionesAntes))
+  })
+
+  it("la devolución es la de la 0052 con un solo cambio: la deuda del ajuste suma los saldos iniciales", async () => {
+    const antes = funcionesAntes.find((f) => f.firma === DEVOLUCION)
+    const despues = (await funciones()).find((f) => f.firma === DEVOLUCION)
+    const inicio = despues.cuerpo.indexOf("\n    -- 0058:")
+    const fin = despues.cuerpo.indexOf("'vigente'), 0);\n", inicio) + "'vigente'), 0);\n".length
+    const lectura = despues.cuerpo.slice(inicio, fin)
+
+    // Fuera del bloque añadido, el código es idéntico; el bloque solo lee y suma a v_deuda.
+    expect(inicio).toBeGreaterThan(0)
+    expect(despues.cuerpo.replace(lectura, "")).toBe(antes.cuerpo)
+    expect(lectura).toMatch(/^\n {4}-- 0058:[\s\S]*v_deuda := v_deuda \+ coalesce\(/)
+    expect(lectura).not.toMatch(/\b(insert|update|delete)\b/i)
+    // Misma configuración (search_path = public), SECURITY DEFINER, volatilidad, permisos y dueño.
+    expect({ ...despues, cuerpo: null }).toEqual({ ...antes, cuerpo: null })
   })
 
   it("no amplía políticas, privilegios, RLS, disparadores ni restricciones de las tablas existentes", async () => {

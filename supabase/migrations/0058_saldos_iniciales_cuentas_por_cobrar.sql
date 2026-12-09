@@ -26,6 +26,10 @@
 -- la ubicación del saldo la parte que le toca. Los reportes de caja suman esos abonos
 -- sin reescribir los reportes: se renombra la versión anterior y la nueva la envuelve.
 --
+-- Devoluciones: registrar_devolucion_de_venta() es la de la 0052 con un solo cambio, la
+-- deuda anterior y posterior que guarda el pago «ajuste» incluye los saldos iniciales
+-- pendientes. El ajuste sigue yendo solo a la factura devuelta: nunca toca un saldo inicial.
+--
 -- Va antes que su frontend. Sin saldos iniciales registrados todo responde igual que
 -- antes. Con saldos, la versión anterior no los muestra, así que no puede cobrarle a
 -- ese cliente (LS010): el cobro con saldos entra solo por registrar_abono_de_cuenta(),
@@ -992,6 +996,198 @@ begin
      set cargo_por_medio = (select coalesce(sum(c.cargo), 0) from public.cobros_por_medio c where c.pago_id = p_pago),
          tasa_cargo = public.tasa_de_cargo_de(null, p_pago)
    where id = p_pago;
+end $$;
+
+-- ─────────────────────────────────────────────────────────
+-- DEVOLUCIONES: LA DEUDA QUE REGISTRA EL AJUSTE
+-- ─────────────────────────────────────────────────────────
+
+/*
+  registrar_devolucion_de_venta() es la de la 0052, idéntica salvo un punto: la deuda
+  anterior y posterior que guarda el pago «ajuste» suma también lo pendiente de los
+  saldos iniciales del cliente. Sin esto el ajuste guardaba solo la deuda de las
+  facturas (con 12,000 de saldo inicial y 5,000 de factura, 5,000 → 3,000 en vez de
+  17,000 → 15,000) y la cadena de pagos dejaba de cuadrar con la deuda real.
+
+  Regla del propietario: el saldo inicial es deuda histórica, independiente de las
+  facturas. Una devolución solo ajusta la factura devuelta: no rebaja, abona, corrige
+  ni anula un saldo inicial, ni cambia el orden de cobro. Aquí solo se LEE.
+
+  Mismos candados que antes: el cliente (FOR KEY SHARE) choca con el FOR UPDATE que
+  toman el registro, la corrección, la anulación y el cobro de un saldo, así que lo
+  pendiente que se lee no cambia hasta confirmar. Misma firma, SECURITY DEFINER,
+  search_path, permisos e idempotencia (CREATE OR REPLACE conserva dueño y permisos).
+*/
+create or replace function public.registrar_devolucion_de_venta(
+  p_venta              uuid,
+  p_motivo             text,
+  p_productos          jsonb,
+  p_ubicacion          uuid default null,
+  p_clave_idempotencia text default null
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_venta    ventas;
+  v_usuario  usuarios;
+  v_motivo   text := btrim(coalesce(p_motivo, ''));
+  v_huella   text;
+  v_previa   devoluciones_de_venta;
+  v_registro devoluciones_de_venta;
+  v_recibe   uuid;
+  v_lineas   jsonb;
+  v_linea    jsonb;
+  v_valor    numeric(12,2);
+  v_cargo    numeric(12,2) := 0;
+  v_ajuste   numeric(12,2) := 0;
+  v_saldo    numeric(12,2);
+  v_deuda    numeric(12,2);
+  v_pago     uuid;
+begin
+  perform exigir_clave(p_clave_idempotencia);
+
+  if char_length(v_motivo) not between 5 and 500
+     or jsonb_typeof(p_productos) is distinct from 'array' or jsonb_array_length(p_productos) = 0 then
+    raise exception 'Escribe el motivo (de 5 a 500 caracteres) e indica los productos devueltos' using errcode = 'DV001';
+  end if;
+
+  v_venta := tomar_venta_para_devolver(p_venta);
+  v_huella := concat_ws('|', 'devolver', p_venta::text, v_motivo, p_productos::text, coalesce(p_ubicacion::text, '-'));
+
+  select d.* into v_previa from devoluciones_de_venta d where d.empresa_id = v_venta.empresa_id and d.clave_idempotencia = p_clave_idempotencia;
+
+  if found then
+    if v_previa.huella <> v_huella then
+      raise exception 'La clave % ya se usó para otra devolución', p_clave_idempotencia using errcode = 'DV006';
+    end if;
+
+    return to_jsonb(v_previa) - 'huella' - 'clave_idempotencia' || jsonb_build_object('repetido', true);
+  end if;
+
+  v_usuario := quien_devuelve(v_venta);
+  v_recibe := case when v_usuario.rol = 'admin' then coalesce(p_ubicacion, v_venta.ubicacion_id) else v_usuario.ubicacion_id end;
+
+  if p_ubicacion is not null and p_ubicacion is distinct from v_recibe then
+    raise exception 'Solo recibes devoluciones en tu ubicación' using errcode = '42501';
+  end if;
+
+  if v_recibe is null or not exists (select 1 from ubicaciones u where u.id = v_recibe and u.empresa_id = v_venta.empresa_id and u.activa) then
+    raise exception 'Elige una ubicación activa donde se recibieron los productos' using errcode = 'DV001';
+  end if;
+
+  if exists (
+    select 1 from jsonb_array_elements(p_productos) e
+     where coalesce(e->>'cantidad', '') !~ '^[1-9][0-9]{0,5}$' or coalesce(e->>'condicion', '') not in ('buen_estado', 'danado')
+        or coalesce(e->>'producto_id', '') !~ '^[0-9a-fA-F-]{36}$'
+  ) then
+    raise exception 'Cada producto lleva una cantidad entera mayor que cero y su estado (buen_estado o danado)' using errcode = 'DV001';
+  end if;
+
+  /*
+    Las líneas, agrupadas por producto y estado, con su valor: su parte del
+    subtotal más su ISV (la proporción total/subtotal de la factura). `queda`
+    es lo que seguiría por devolver de ese producto después de esta.
+  */
+  select jsonb_agg(to_jsonb(z) order by z.producto_id, z.condicion)
+    into v_lineas
+    from (
+      select l.producto_id, l.condicion, l.cantidad,
+             round(p.subtotal * l.cantidad / p.vendido * case when v_venta.subtotal > 0 then v_venta.total / v_venta.subtotal else 1 end, 2) as valor,
+             p.disponible - sum(l.cantidad) over (partition by l.producto_id) as queda
+        from (
+          select (e->>'producto_id')::uuid as producto_id, e->>'condicion' as condicion, sum((e->>'cantidad')::integer) as cantidad
+            from jsonb_array_elements(p_productos) e
+           group by 1, 2
+        ) l
+        left join productos_de_la_venta(v_venta.id) p on p.producto_id = l.producto_id
+    ) z;
+
+  if exists (select 1 from jsonb_array_elements(v_lineas) x where x->>'valor' is null or (x->>'queda')::integer < 0) then
+    raise exception 'Un producto no es de esta venta o se devuelve más de lo que queda por devolver' using errcode = 'DV005';
+  end if;
+
+  v_valor := (select sum((x->>'valor')::numeric) from jsonb_array_elements(v_lineas) x);
+
+  -- Si con esto vuelve todo, esta devolución cierra el céntimo (en su última línea) y devuelve el cargo.
+  if not exists (
+    select 1 from productos_de_la_venta(v_venta.id) p
+     where p.disponible > coalesce((select sum((x->>'cantidad')::integer) from jsonb_array_elements(v_lineas) x
+                                     where (x->>'producto_id')::uuid = p.producto_id), 0)
+  ) then
+    v_cargo := v_venta.cargo_por_medio;
+    v_lineas := jsonb_set(v_lineas, array[(jsonb_array_length(v_lineas) - 1)::text, 'valor'],
+                  to_jsonb((v_lineas->-1->>'valor')::numeric
+                           + v_venta.total - coalesce((select sum(d.valor) from devoluciones_de_venta d where d.venta_id = v_venta.id), 0) - v_valor));
+    v_valor := v_venta.total - coalesce((select sum(d.valor) from devoluciones_de_venta d where d.venta_id = v_venta.id), 0);
+  end if;
+
+  -- El crédito: primero rebaja el saldo de esta factura; lo que sobre queda a favor del cliente.
+  if v_venta.forma_pago = 'credito' then
+    v_saldo := greatest(round(v_venta.total - coalesce((select sum(a.monto) from abonos a where a.venta_id = v_venta.id), 0), 2), 0);
+    v_ajuste := least(v_valor + v_cargo, v_saldo);
+  end if;
+
+  insert into devoluciones_de_venta (
+    empresa_id, venta_id, motivo, valor, cargo, ajuste_credito, a_favor, ubicacion_id,
+    usuario_id, usuario_nombre, usuario_rol, clave_idempotencia, huella
+  ) values (
+    v_venta.empresa_id, v_venta.id, v_motivo, v_valor, v_cargo, v_ajuste, v_valor + v_cargo - v_ajuste, v_recibe,
+    v_usuario.id, v_usuario.nombre, v_usuario.rol, p_clave_idempotencia, v_huella
+  )
+  returning * into v_registro;
+
+  for v_linea in select x from jsonb_array_elements(v_lineas) x loop
+    insert into devolucion_venta_detalle (empresa_id, devolucion_id, producto_id, cantidad, condicion, valor)
+    values (v_venta.empresa_id, v_registro.id, (v_linea->>'producto_id')::uuid, (v_linea->>'cantidad')::integer,
+            v_linea->>'condicion', (v_linea->>'valor')::numeric);
+
+    -- Solo lo bueno suma, y solo donde se recibió.
+    if v_linea->>'condicion' = 'buen_estado' then
+      insert into inventario_ubicacion (empresa_id, ubicacion_id, producto_id, cantidad)
+      values (v_venta.empresa_id, v_recibe, (v_linea->>'producto_id')::uuid, 0)
+      on conflict (ubicacion_id, producto_id) do nothing;
+
+      update inventario_ubicacion set cantidad = cantidad + (v_linea->>'cantidad')::integer, actualizado_en = now()
+       where ubicacion_id = v_recibe and producto_id = (v_linea->>'producto_id')::uuid;
+
+      insert into movimientos_inventario (empresa_id, producto_id, usuario_id, venta_id, ubicacion_id, tipo, cantidad, motivo, devolucion_venta_id)
+      values (v_venta.empresa_id, (v_linea->>'producto_id')::uuid, v_usuario.id, v_venta.id, v_recibe, 'devolucion',
+              (v_linea->>'cantidad')::integer, 'Devolución de ' || v_venta.numero_factura || ': ' || v_motivo, v_registro.id);
+    end if;
+  end loop;
+
+  -- El ajuste: un pago «ajuste» (no es dinero) y su abono a esta factura, nunca a otra.
+  if v_ajuste > 0 then
+    select coalesce(sum(greatest(round(x.total - coalesce((select sum(a.monto) from abonos a where a.venta_id = x.id), 0), 2), 0)), 0)
+      into v_deuda
+      from ventas x
+     where x.empresa_id = v_venta.empresa_id and x.cliente_id = v_venta.cliente_id and x.forma_pago = 'credito' and x.estado <> 'anulada';
+
+    -- 0058: la deuda de la cuenta incluye lo pendiente de los saldos iniciales vigentes del
+    -- cliente, en todas sus ubicaciones como las facturas. Solo se lee: el ajuste va a esta
+    -- factura y nunca a un saldo inicial.
+    v_deuda := v_deuda + coalesce((
+      select sum(greatest(round(s.monto - coalesce((select sum(b.monto) from public.abonos_saldo_inicial b where b.saldo_inicial_id = s.id), 0), 2), 0))
+        from public.saldos_iniciales_cliente s
+       where s.empresa_id = v_venta.empresa_id and s.cliente_id = v_venta.cliente_id and s.estado = 'vigente'), 0);
+
+    insert into pagos (empresa_id, cliente_id, usuario_id, ubicacion_id, monto, saldo_anterior, saldo_posterior, nota, clave_idempotencia, estado)
+    values (v_venta.empresa_id, v_venta.cliente_id, v_usuario.id, v_venta.ubicacion_id, v_ajuste, v_deuda, v_deuda - v_ajuste,
+            'Ajuste por devolución de ' || v_venta.numero_factura, p_clave_idempotencia || '|ajuste', 'ajuste')
+    returning id into v_pago;
+
+    insert into abonos (empresa_id, venta_id, usuario_id, monto, nota, pago_id, saldo_anterior, saldo_posterior, devolucion_id)
+    values (v_venta.empresa_id, v_venta.id, v_usuario.id, v_ajuste, 'Ajuste por devolución', v_pago, v_saldo, v_saldo - v_ajuste, v_registro.id);
+
+    if v_saldo - v_ajuste <= 0 then
+      update ventas set estado = 'pagada' where id = v_venta.id;
+    end if;
+  end if;
+
+  return to_jsonb(v_registro) - 'huella' - 'clave_idempotencia' || jsonb_build_object('repetido', false);
 end $$;
 
 -- ─────────────────────────────────────────────────────────

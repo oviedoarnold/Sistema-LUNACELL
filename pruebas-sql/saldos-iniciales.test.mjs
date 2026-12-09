@@ -622,6 +622,215 @@ describe("anulaciones y devoluciones", () => {
   })
 })
 
+/*
+  Regla del propietario: el saldo inicial es deuda histórica, independiente de las
+  facturas. Una devolución solo ajusta la factura devuelta; lo único que cambia con la
+  0058 es la deuda que guarda el pago «ajuste», que ahora incluye lo pendiente de los
+  saldos iniciales (antes guardaba solo la de las facturas y la cadena de pagos no cuadraba).
+*/
+describe("devoluciones: el ajuste registra la deuda de toda la cuenta y nunca toca el saldo inicial", () => {
+  // Un producto de 1,000 sin ISV, con existencia en el camión 1, para facturas redondas.
+  async function conEquipo(e) {
+    await db.query("update empresas set tasa_isv = 0 where id = $1", [e.empresa])
+    const equipo = (await db.query("insert into productos (empresa_id, codigo, nombre, precio, costo) values ($1, $2, 'Equipo', 1000, 600) returning id", [e.empresa, `EQ-${randomUUID().slice(0, 8)}`])).rows[0].id
+
+    await db.query("insert into inventario_ubicacion (empresa_id, ubicacion_id, producto_id, cantidad) values ($1, $2, $3, 100)", [e.empresa, e.camion1, equipo])
+
+    return equipo
+  }
+
+  const venderEquipos = async (e, equipo, cantidad) => {
+    const venta = await fila(
+      e.vendedor.authId,
+      `select public.registrar_venta_con_medios(p_items => $1::jsonb, p_forma_pago => 'credito', p_cobros => null,
+         p_cliente_id => $2, p_fecha_vencimiento => '2030-01-01') as r`,
+      [JSON.stringify([{ producto_id: equipo, cantidad }]), e.clienteId]
+    )
+
+    expect(num((await filas("select total from ventas where id = $1", [venta.venta_id]))[0].total)).toBe(cantidad * 1000)
+
+    return venta.venta_id
+  }
+
+  const sqlDevolver = "select public.registrar_devolucion_de_venta($1, 'El cliente lo devolvió', $2::jsonb, null, $3) as r"
+  const productos = (equipo, cantidad) => JSON.stringify([{ producto_id: equipo, cantidad, condicion: "buen_estado" }])
+  const devolver = (quien, venta, equipo, cantidad, clave = randomUUID()) => fila(quien.authId, sqlDevolver, [venta, productos(equipo, cantidad), clave])
+
+  const ajusteDe = async (venta) =>
+    (
+      await filas(
+        `select p.monto::float8 as monto, p.saldo_anterior::float8 as antes, p.saldo_posterior::float8 as despues, p.nota,
+                a.venta_id, a.monto::float8 as abono, a.saldo_anterior::float8 as factura_antes, a.saldo_posterior::float8 as factura_despues
+           from abonos a join pagos p on p.id = a.pago_id
+          where a.venta_id = $1 and a.devolucion_id is not null and p.estado = 'ajuste'`,
+        [venta]
+      )
+    ).map((x) => ({ ...x, venta_id: String(x.venta_id) }))
+
+  // Todo lo que define un saldo inicial: no debe moverse con una devolución.
+  const fotoDelSaldo = async (saldo) => ({
+    saldo: await filas("select monto, monto_original, estado, fecha_corte, referencia from saldos_iniciales_cliente where id = $1", [saldo]),
+    abonos: await filas("select id, monto, pago_id from abonos_saldo_inicial where saldo_inicial_id = $1 order by id", [saldo]),
+    cambios: await filas("select id, tipo, monto_anterior, monto_nuevo from cambios_saldo_inicial where saldo_inicial_id = $1 order by id", [saldo]),
+  })
+
+  // Los pagos encadenados: cada uno parte de la deuda en que dejó la cuenta el anterior y el último deja la real.
+  async function cadenaCuadra(e) {
+    const pagos = (await filas("select monto, saldo_anterior, saldo_posterior from pagos where cliente_id = $1 order by saldo_anterior desc", [e.clienteId])).map(
+      (g) => ({ monto: num(g.monto), antes: num(g.saldo_anterior), despues: num(g.saldo_posterior) })
+    )
+    const deuda = num(
+      (
+        await filas(
+          `select coalesce((select sum(v.total - coalesce((select sum(a.monto) from abonos a where a.venta_id = v.id), 0)) from ventas v
+                             where v.cliente_id = $1 and v.forma_pago = 'credito' and v.estado <> 'anulada'), 0)
+                + coalesce((select sum(s.monto - coalesce((select sum(b.monto) from abonos_saldo_inicial b where b.saldo_inicial_id = s.id), 0))
+                              from saldos_iniciales_cliente s where s.cliente_id = $1 and s.estado = 'vigente'), 0) as d`,
+          [e.clienteId]
+        )
+      )[0].d
+    )
+
+    pagos.forEach((g, i) => {
+      expect(g.despues).toBe(Math.round((g.antes - g.monto) * 100) / 100)
+      if (i > 0) expect(g.antes).toBe(pagos[i - 1].despues)
+    })
+    expect(pagos.at(-1).despues).toBe(deuda)
+
+    return deuda
+  }
+
+  it("15,000 de saldo + 5,000 de factura, abono de 3,000 y devolución de 2,000: el ajuste registra 17,000 → 15,000", async () => {
+    const e = await escenario()
+    const equipo = await conEquipo(e)
+    const s = await registrar(e.admin, e, { monto: 15000, confirmar: true })
+    const venta = await venderEquipos(e, equipo, 5)
+
+    const cobro = await abonar(e.admin, e.clienteId, 3000, [efectivo(3000)])
+
+    expect([num(cobro.saldo_anterior), num(cobro.saldo_posterior)]).toEqual([20000, 17000])
+    expect(cobro.aplicaciones.map((a) => [a.tipo, num(a.monto_aplicado)])).toEqual([["saldo_inicial", 3000]])
+
+    const saldoAntes = await fotoDelSaldo(s.id)
+    const cajaAntes = await reportes(e)
+    const pagosAplicados = await filas("select * from pagos where cliente_id = $1 and estado = 'aplicado' order by id", [e.clienteId])
+    const cobrosAntes = await filas("select * from cobros_por_medio where empresa_id = $1 order by id", [e.empresa])
+    const existenciaAntes = num((await filas("select cantidad from inventario_ubicacion where ubicacion_id = $1 and producto_id = $2", [e.camion1, equipo]))[0].cantidad)
+
+    const dev = await devolver(e.admin, venta, equipo, 2)
+
+    expect([num(dev.valor), num(dev.ajuste_credito), num(dev.a_favor)]).toEqual([2000, 2000, 0])
+
+    // El registro financiero del ajuste: la deuda de la cuenta, y el ajuste solo a la factura.
+    expect(await ajusteDe(venta)).toEqual([
+      { monto: 2000, antes: 17000, despues: 15000, nota: expect.stringMatching(/^Ajuste por devolución de /), venta_id: venta, abono: 2000, factura_antes: 5000, factura_despues: 3000 },
+    ])
+
+    // El saldo inicial, intacto: mismo monto, mismo original, sin abonos ni cambios nuevos.
+    expect(await fotoDelSaldo(s.id)).toEqual(saldoAntes)
+    expect(await pendienteDe(s.id)).toBe(12000)
+    expect(await saldoDeFactura(venta)).toBe(3000)
+    expect(await cadenaCuadra(e)).toBe(15000)
+
+    // Sin ingresos ficticios: caja, medios, pagos aplicados y cobros, iguales.
+    const caja = await reportes(e)
+
+    expect(caja.diario.indicadores).toEqual(cajaAntes.diario.indicadores)
+    expect(caja.medios.totales).toEqual(cajaAntes.medios.totales)
+    expect(await filas("select * from pagos where cliente_id = $1 and estado = 'aplicado' order by id", [e.clienteId])).toEqual(pagosAplicados)
+    expect(await filas("select * from cobros_por_medio where empresa_id = $1 order by id", [e.empresa])).toEqual(cobrosAntes)
+
+    // Inventario: vuelven las 2 unidades al camión, con su movimiento de devolución.
+    expect(num((await filas("select cantidad from inventario_ubicacion where ubicacion_id = $1 and producto_id = $2", [e.camion1, equipo]))[0].cantidad)).toBe(existenciaAntes + 2)
+    expect(await filas("select tipo, cantidad::float8 as cantidad from movimientos_inventario where producto_id = $1 and devolucion_venta_id = $2", [equipo, dev.id])).toEqual([
+      { tipo: "devolucion", cantidad: 2 },
+    ])
+
+    // El orden de cobro no cambia: primero lo que queda del saldo inicial, después la factura.
+    const siguiente = await abonar(e.admin, e.clienteId, 15000, [efectivo(15000)])
+
+    expect([num(siguiente.saldo_anterior), num(siguiente.saldo_posterior)]).toEqual([15000, 0])
+    expect(siguiente.aplicaciones.map((a) => [a.tipo, num(a.monto_aplicado)])).toEqual([["saldo_inicial", 12000], ["factura", 3000]])
+  })
+
+  it("sin saldo inicial, el ajuste registra lo mismo que antes de la 0058: la deuda de las facturas", async () => {
+    const e = await escenario()
+    const equipo = await conEquipo(e)
+    const venta = await venderEquipos(e, equipo, 5)
+
+    await devolver(e.admin, venta, equipo, 2)
+
+    expect((await ajusteDe(venta)).map(({ antes, despues, abono }) => [antes, despues, abono])).toEqual([[5000, 3000, 2000]])
+    expect(await cadenaCuadra(e)).toBe(3000)
+  })
+
+  it("con saldos en varias ubicaciones cuenta todos los vigentes (no el anulado ni lo ya abonado) y no toca ninguno", async () => {
+    const e = await escenario()
+    const equipo = await conEquipo(e)
+    const enCamion1 = await registrar(e.admin, e, { ubicacion: e.camion1, monto: 1000 })
+    const enCamion2 = await registrar(e.admin, e, { ubicacion: e.camion2, monto: 500 })
+    const enTienda = await registrar(e.admin, e, { ubicacion: e.tienda, monto: 700 })
+
+    const venta = await venderEquipos(e, equipo, 5)
+
+    await anular(e.admin, enTienda.id)
+    // El abono va a los saldos (primero), no a la factura.
+    await abonar(e.admin, e.clienteId, 200, [efectivo(200)])
+    const fotos = async () => [await fotoDelSaldo(enCamion1.id), await fotoDelSaldo(enCamion2.id), await fotoDelSaldo(enTienda.id)]
+    const antes = await fotos()
+    // La devuelve un vendedor del camión 1 con permiso de devolución: el alcance de la deuda es el de siempre, todo el cliente.
+    const devuelve = await crearVendedor(db, { empresa: e.empresa, ubicacion: e.camion1, permisos: ["pos", "sales-history", "sales-return"] })
+
+    await devolver(devuelve, venta, equipo, 1)
+
+    // 800 + 500 de saldos vigentes pendientes + 5,000 de la factura.
+    expect((await ajusteDe(venta)).map(({ antes: a, despues: d, factura_antes: fa, factura_despues: fd }) => [a, d, fa, fd])).toEqual([[6300, 5300, 5000, 4000]])
+    expect(await fotos()).toEqual(antes)
+    expect(await cadenaCuadra(e)).toBe(5300)
+  })
+
+  it("devolución y cobro a la vez: el segundo espera al primero y los dos registran la deuda real", async () => {
+    const enSesion = (sql, valores) => async (c) => (await c.query(sql, valores)).rows[0]?.r
+
+    for (const primeroCobra of [true, false]) {
+      const e = await escenario()
+      const equipo = await conEquipo(e)
+      const s = await registrar(e.admin, e, { monto: 15000, confirmar: true })
+      const venta = await venderEquipos(e, equipo, 5)
+      const cobro = { authId: e.admin.authId, hacer: enSesion("select public.registrar_abono_de_cuenta($1, 3000, $2::jsonb, $3) as r", [e.clienteId, JSON.stringify([efectivo(3000)]), randomUUID()]) }
+      const devolucion = { authId: e.admin.authId, hacer: enSesion(sqlDevolver, [venta, productos(equipo, 2), randomUUID()]) }
+
+      const r = await enDosSesiones(base, db, primeroCobra ? { primera: cobro, segunda: devolucion } : { primera: devolucion, segunda: cobro })
+
+      expect(r.espera).toMatch(/^Lock\//)
+      expect(r.error).toBeUndefined()
+      expect(await pendienteDe(s.id)).toBe(12000)
+      expect(await saldoDeFactura(venta)).toBe(3000)
+      expect((await ajusteDe(venta)).map(({ antes, despues }) => [antes, despues])).toEqual([primeroCobra ? [17000, 15000] : [20000, 18000]])
+      expect(await cadenaCuadra(e)).toBe(15000)
+    }
+  })
+
+  it("conserva permisos e idempotencia: sin permiso no devuelve, anónimo no ejecuta y el reintento no duplica el ajuste", async () => {
+    const e = await escenario()
+    const equipo = await conEquipo(e)
+    const s = await registrar(e.admin, e, { monto: 1000 })
+    const venta = await venderEquipos(e, equipo, 3)
+    const sinPermiso = await crearVendedor(db, { empresa: e.empresa, ubicacion: e.camion1, permisos: ["pos", "sales-history"] })
+
+    expect((await falla(devolver(sinPermiso, venta, equipo, 1))).code).toBe("42501")
+    expect(await filas("select count(*)::int as n from devoluciones_de_venta where venta_id = $1", [venta])).toEqual([{ n: 0 }])
+    expect(await filas("select has_function_privilege('anon', 'public.registrar_devolucion_de_venta(uuid, text, jsonb, uuid, text)', 'execute') as anon")).toEqual([{ anon: false }])
+
+    const clave = randomUUID()
+
+    await devolver(e.admin, venta, equipo, 1, clave)
+    expect(await devolver(e.admin, venta, equipo, 1, clave)).toMatchObject({ repetido: true })
+    expect((await ajusteDe(venta)).map(({ antes, despues }) => [antes, despues])).toEqual([[4000, 3000]])
+    expect(await pendienteDe(s.id)).toBe(1000)
+  })
+})
+
 describe("reportes de caja", () => {
   it("los abonos a saldos iniciales suman en caja una sola vez y concilian con los medios", async () => {
     const e = await escenario()
