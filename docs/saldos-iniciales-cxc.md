@@ -35,6 +35,22 @@ Migración: `supabase/migrations/0058_saldos_iniciales_cuentas_por_cobrar.sql`. 
 - **Reportes:** el diario, el de medios, el de ubicación y el de vendedor suman los abonos a saldos iniciales una sola vez. En la lista de abonos aparecen con «Saldo inicial» y «Corte dd/mm/aaaa» en lugar de la factura y su fecha.
 - El indicador «Saldo por cobrar» del Dashboard suma los saldos iniciales pendientes.
 
+## Devoluciones
+
+El saldo inicial es deuda histórica, anterior a LUNACELL, e independiente de las facturas. Una devolución con ajuste de crédito solo rebaja la factura devuelta. Nunca reduce el saldo inicial, no cambia su monto original, no le genera abonos, no toca su historial y no altera el orden de cobro.
+
+La 0058 reemplaza `registrar_devolucion_de_venta` (de la 0052) con un solo cambio. La deuda anterior y posterior que guarda el pago «ajuste» suma lo pendiente de los saldos iniciales vigentes del cliente, en todas sus ubicaciones, igual que las facturas.
+
+Ejemplo: saldo de 15,000, factura de 5,000, abono de 3,000 al saldo y devolución de 2,000.
+
+| Registro | Antes de la corrección | Con la 0058 |
+|---|---|---|
+| Pago «ajuste» | 5,000 → 3,000 | 17,000 → 15,000 |
+| Abono de ajuste a la factura | 5,000 → 3,000 | 5,000 → 3,000 |
+| Saldo inicial pendiente | 12,000 | 12,000 |
+
+El resto de la función es idéntico: candados, permisos, idempotencia, inventario, reembolsos e impuestos. La prueba de migración lo comprueba texto contra texto.
+
 ## Compatibilidad con la versión anterior y la PWA
 
 - El frontend nuevo cobra con `registrar_abono_de_cuenta`, que indica a la base que conoce los saldos iniciales.
