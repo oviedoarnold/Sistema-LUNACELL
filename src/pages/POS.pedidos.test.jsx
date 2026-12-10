@@ -52,7 +52,7 @@ const RESUMEN = {
   repetido: false,
 }
 
-async function renderPOS({ ubicaciones = [BODEGA, CAMION_01, TIENDA, TALLER, CERRADA], entregar } = {}) {
+async function renderPOS({ ubicaciones = [BODEGA, CAMION_01, TIENDA, TALLER, CERRADA], entregar, rpcs = {} } = {}) {
   const llamadas = []
   const entregarPedido = (argumentos) => {
     llamadas.push(argumentos)
@@ -80,7 +80,7 @@ async function renderPOS({ ubicaciones = [BODEGA, CAMION_01, TIENDA, TALLER, CER
       ubicaciones,
       existencias: [{ locationId: "bodega", productId: "p1", quantity: 10 }],
       ubicacionOperativa: "bodega",
-      rpcsExtra: { entregar_pedido: entregarPedido },
+      rpcsExtra: { entregar_pedido: entregarPedido, ...rpcs },
       esperar: ["ventas", "ubicaciones"],
     }
   )
@@ -512,4 +512,59 @@ describe("POS: enviar un pedido a otra ubicación", () => {
     expect(screen.getByPlaceholderText(/cliente.../i)).toHaveValue("")
   })
 
+})
+
+/*
+  0059: el cliente del pedido es de la cartera de la ubicación que factura y desde
+  aquí no se ve. Se identifica por su RTN exacto: llegan su id y sus precios
+  especiales, no se agrega a esta cartera y el pedido lleva el cliente original.
+*/
+describe("POS: cliente de la cartera del destino", () => {
+  const ENCONTRADO = {
+    estado: "encontrado",
+    cliente: { id: "c-destino", nombre: "Cliente del camión", rtn: "0801199900066" },
+    precios: { p1: "150.00" },
+  }
+
+  async function identificar(buscar) {
+    const resultado = await renderPOS({ rpcs: { buscar_cliente_por_rtn: buscar } })
+
+    enviarPedido()
+    elegirDestino("camion-01")
+    fireEvent.change(screen.getByLabelText("Cliente de la ubicación que factura (RTN)"), { target: { value: "0801199900066" } })
+    fireEvent.click(screen.getByRole("button", { name: "Identificar" }))
+
+    return resultado
+  }
+
+  it("lo identifica por RTN con sus precios especiales y lo envía con su id original", async () => {
+    const buscar = vi.fn(() => ({ data: ENCONTRADO, error: null }))
+    const { llamadas } = await identificar(buscar)
+
+    expect(await screen.findByText("Cliente identificado: Cliente del camión.")).toBeInTheDocument()
+    expect(buscar).toHaveBeenCalledWith({ p_rtn: "0801199900066", p_destino: "camion-01" }, expect.anything())
+
+    agregar("Martillo de uña")
+    elegirEfectivo()
+    expect(fila("Subtotal")).toHaveTextContent("150.00")
+
+    await confirmarEnvio()
+    expect(llamadas[0]).toMatchObject({ p_destino: "camion-01", p_cliente_id: "c-destino" })
+  })
+
+  it("si no lo encuentra, lo dice y no elige a nadie", async () => {
+    await identificar(() => ({ data: { estado: "no_encontrado" }, error: null }))
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("No hay ningún cliente con ese RTN")
+  })
+
+  it("al cambiar de destino suelta el cliente identificado", async () => {
+    await identificar(() => ({ data: ENCONTRADO, error: null }))
+    await screen.findByText("Cliente identificado: Cliente del camión.")
+
+    elegirDestino("tienda")
+    agregar("Martillo de uña")
+
+    expect(fila("Subtotal")).toHaveTextContent("180.00")
+  })
 })

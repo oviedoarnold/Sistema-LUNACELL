@@ -1016,6 +1016,24 @@ describe("POS: validación previa a facturar", () => {
     )
     expect(avisoDeExistencias()).toBeUndefined()
   })
+
+  /*
+    La vista previa tiene que decir lo mismo que dirá la factura: el encabezado de la
+    empresa (nombre, dirección, teléfono, moneda) y quién la emite. Sin `company` salía
+    en blanco. Sigue marcada como VISTA PREVIA para no confundirla con una emitida.
+  */
+  it("muestra el encabezado de la empresa y a quién la emite, marcada como vista previa", async () => {
+    await renderPOS({ saleDraft: borradorDeCotizacion(2) })
+
+    verVistaPrevia()
+
+    const vista = await screen.findByRole("dialog", { name: /vista previa de factura/i })
+
+    for (const texto of [EMPRESA_PRUEBA.nombre, EMPRESA_PRUEBA.direccion, EMPRESA_PRUEBA.telefono, "VISTA PREVIA"]) {
+      expect(within(vista).getAllByText(texto, { exact: false }).length).toBeGreaterThan(0)
+    }
+    expect(within(vista).getByText("Vendedor").nextElementSibling).toHaveTextContent("Administradora")
+  })
 })
 
 /*

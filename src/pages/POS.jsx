@@ -44,6 +44,7 @@ import ComprobanteProvisional from "../components/sinConexion/ComprobanteProvisi
 import EstadoSinConexion from "../components/sinConexion/EstadoSinConexion"
 import PrecioDeLinea from "../components/pos/PrecioDeLinea"
 import OpcionesDePedido from "../components/pos/OpcionesDePedido"
+import ClienteDelDestino from "../components/pos/ClienteDelDestino"
 import PagoParcialDelPedido from "../components/pos/PagoParcialDelPedido"
 import { entregarPedido } from "../lib/api/pedidos"
 import { avisarCambioDePedidos } from "../hooks/useAvisosDePedidos"
@@ -346,6 +347,32 @@ function POS() {
     líneas del carrito también lo toman de aquí: cambiar de cliente las actualiza
     sin tocar lo que se pidió. Quien decide al facturar es el servidor (0042).
   */
+  /*
+    El cliente de un pedido identificado por RTN en la cartera del destino (0059), con
+    los precios especiales que devolvió el servidor. Vale solo para ese destino.
+  */
+  const [clienteDelPedido, setClienteDelPedido] = useState(null)
+  const preciosConocidos =
+    esPedido && clienteDelPedido && clienteDelPedido.destinoId === destinoId
+      ? { clienteId: clienteDelPedido.clienteId, precios: clienteDelPedido.precios }
+      : null
+
+  const olvidarClienteDelPedido = () => {
+    if (!clienteDelPedido) return
+
+    setClienteDelPedido(null)
+    handleClearClient()
+  }
+
+  const identificarClienteDelPedido = (cliente, precios) => {
+    setClienteDelPedido({
+      destinoId,
+      clienteId: cliente.id,
+      precios: Object.fromEntries(Object.entries(precios).map(([producto, precio]) => [producto, Number(precio)])),
+    })
+    handleSelectClient({ id: cliente.id, name: cliente.nombre, rtn: cliente.rtn || "", phone: "", address: "", email: "" })
+  }
+
   const {
     precios: preciosDelCliente,
     cargando: preciosCargando,
@@ -354,6 +381,7 @@ function POS() {
     clienteId: selectedClient?.id || null,
     sinConexion: modoSinConexion,
     copia: copiaLocal,
+    conocidos: preciosConocidos,
   })
 
   const catalogoDelCliente = useMemo(() => {
@@ -722,9 +750,23 @@ function POS() {
     return "Consumidor Final"
   }
 
+  /*
+    Lo mismo que dirá la factura: el encabezado de la empresa y quién la emite. El
+    número queda «VISTA PREVIA» para que no se confunda con un documento emitido.
+  */
   const buildPreviewSale = () => ({
     invoiceNumber: "VISTA PREVIA",
     date: todayForDisplay(),
+
+    company: {
+      name: company?.name || "",
+      address: company?.address || "",
+      phone: company?.phone || "",
+      currency: company?.currency || "L",
+      taxRate: tasaISV,
+    },
+
+    soldBy: user?.name || "",
 
     clientId:
       selectedClient?.id || null,
@@ -1396,6 +1438,7 @@ function POS() {
                 <OpcionesDePedido
                   esPedido={esPedido}
                   onCambiar={(pedido) => {
+                    if (!pedido) olvidarClienteDelPedido()
                     setOperacion(pedido ? "pedido" : "venta")
                     setIsvElegido(null)
                     setPagoParcial(false)
@@ -1404,6 +1447,7 @@ function POS() {
                   destinos={destinos}
                   destinoId={destinoId}
                   onDestino={(id) => {
+                    if (clienteDelPedido?.destinoId !== id) olvidarClienteDelPedido()
                     setDestinoId(id)
                     setIsvElegido(null)
                   }}
@@ -1411,6 +1455,8 @@ function POS() {
                   nombreDeAqui={nombreDeAqui}
                 />
               )}
+
+              {esPedido && !sinServidor && <ClienteDelDestino destinoId={destinoId} onIdentificado={identificarClienteDelPedido} />}
 
               {/*
                 No es la etiqueta de un campo sino el nombre de un grupo de
