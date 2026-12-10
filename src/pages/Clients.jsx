@@ -16,7 +16,7 @@ import FormField from "../components/forms/FormField"
 import ModalShell from "../components/forms/ModalShell"
 import PreciosEspeciales from "../components/clients/PreciosEspeciales"
 import { problemaDePrecios } from "../utils/preciosPorCliente"
-import { guardarPreciosDeCliente, traerPreciosDeCliente } from "../lib/api/preciosPorCliente"
+import { guardarPreciosEspeciales, traerPreciosEspeciales } from "../lib/api/preciosPorCliente"
 import SaldosIniciales from "../components/clients/SaldosIniciales"
 import { registrarSaldoInicial } from "../lib/api/saldosIniciales"
 import { borradorVacio, confirmarMontoAlto, facturasPendientesDe, montoDelTexto, pideConfirmacion, problemaDelSaldoInicial } from "../utils/saldosIniciales"
@@ -30,12 +30,13 @@ function Clients() {
   const { user, soloLectura, isAdmin, hasPermission, permissions } = useAuth()
 
   /*
-    Los precios especiales los cambia quien puede editar clientes (0057): el
-    administrador o quien tiene el permiso de Clientes. El contador, no. Sin
-    conexión hasPermission solo concede el punto de venta, así que aquí no se
-    editan. Es la misma regla que aplica la base.
+    Precios especiales en dos niveles (0059): el general del cliente lo cambia solo
+    el administrador; el de una ubicación, el administrador o quien tiene el permiso
+    de Clientes, solo en SU ubicación. El contador, no. Sin conexión hasPermission
+    solo concede el punto de venta, así que aquí no se editan. Es la misma regla que
+    aplica la base.
   */
-  const puedeCambiarPrecios = !soloLectura && (isAdmin || hasPermission(permissions.CLIENTS))
+  const puedeCambiarPrecios = !soloLectura && (isAdmin || (hasPermission(permissions.CLIENTS) && Boolean(user?.locationId)))
   const { products = [], company } = useContext(ProductContext) || {}
 
   /*
@@ -66,10 +67,12 @@ function Clients() {
   useBloqueoDeActualizacion(modalOpen || vinculando, "cliente")
 
   /*
-    Lo que se leyó, para enviar la lista solo si cambió. Si no se pudo leer, no se
-    envía: guardar una lista vacía borraría los precios que el cliente ya tiene.
+    Lo que se leyó, para enviar la lista de cada alcance solo si cambió. Si no se pudo
+    leer, no se envía: guardar una lista vacía borraría los precios que ya tiene.
+    `borradores`: lo editado por alcance ("" es el general; si no, una ubicación).
   */
-  const [precios, setPrecios] = useState({ filas: [], leidas: [], cargando: false, fallo: false })
+  const sinPrecios = (alcance = "") => ({ leidos: { general: {}, porUbicacion: {} }, borradores: {}, alcance, cargando: false, fallo: false })
+  const [precios, setPrecios] = useState(sinPrecios)
 
   const { filtrar: filtrarPorUbicacion } = filtroDeUbicacion
   const clientesDeLaUbicacion = useMemo(
@@ -97,31 +100,57 @@ function Clients() {
       }
     })
 
+  // El administrador empieza por el general; el vendedor, por el de su ubicación.
+  const alcanceInicial = isAdmin ? "" : user?.locationId || ""
+  const nombreDeUbicacion = (id) => locations.find((u) => String(u.id) === String(id))?.name || "Ubicación"
+
+  /*
+    Qué alcances se ven en la ficha: el administrador, el general y cada ubicación de
+    la cartera del cliente; el vendedor, solo el de su ubicación; quien solo consulta,
+    los que pudo leer.
+  */
+  const alcancesDePrecios = () => {
+    const general = { id: "", nombre: "Precio general (todas sus ubicaciones)" }
+    const deUbicacion = (id) => ({ id, nombre: nombreDeUbicacion(id) })
+
+    if (isAdmin) return [general, ...(form.id ? carteras?.[form.id] || [] : []).map(deUbicacion)]
+    if (puedeCambiarPrecios) return [deUbicacion(user.locationId)]
+
+    return [general, ...Object.keys(precios.leidos.porUbicacion).map(deUbicacion)]
+  }
+
+  const leidosDe = (alcance) => (alcance ? precios.leidos.porUbicacion[alcance] || {} : precios.leidos.general)
+  const filasDe = (alcance) => precios.borradores[alcance] ?? aFilas(leidosDe(alcance))
+
   const openNew = () => {
     setForm(emptyForm)
     setUbicacionNueva(user?.locationId || "")
     setBorrador(borradorVacio())
-    setPrecios({ filas: [], leidas: [], cargando: false, fallo: false })
+    setPrecios(sinPrecios(alcanceInicial))
     setModalOpen(true)
   }
 
   const openEdit = async (client) => {
     setForm({ ...emptyForm, ...client })
     setBorrador(borradorVacio())
-    setPrecios({ filas: [], leidas: [], cargando: true, fallo: false })
+    setPrecios({ ...sinPrecios(alcanceInicial), cargando: true })
     setModalOpen(true)
 
     try {
-      const filas = aFilas(await traerPreciosDeCliente(client.id))
+      const leidos = await traerPreciosEspeciales(client.id)
 
-      setPrecios({ filas, leidas: filas, cargando: false, fallo: false })
+      setPrecios({ ...sinPrecios(alcanceInicial), leidos })
     } catch {
-      setPrecios({ filas: [], leidas: [], cargando: false, fallo: true })
+      setPrecios({ ...sinPrecios(alcanceInicial), fallo: true })
     }
   }
 
   const huella = (filas) =>
     JSON.stringify(filas.map((f) => [f.productoId, Number(f.precio)]).sort(([a], [b]) => String(a).localeCompare(String(b))))
+
+  // Los alcances que cambiaron, con su lista completa.
+  const preciosCambiados = () =>
+    Object.entries(precios.borradores).filter(([alcance, filas]) => huella(filas) !== huella(aFilas(leidosDe(alcance))))
 
   const save = async () => {
     if (!form.name.trim() || !form.phone.trim() || !form.address.trim()) {
@@ -130,7 +159,8 @@ function Clients() {
     }
 
     const conPrecios = puedeCambiarPrecios && !precios.cargando && !precios.fallo
-    const problema = conPrecios ? problemaDePrecios(precios.filas) : null
+    const cambiados = conPrecios ? preciosCambiados() : []
+    const problema = cambiados.map(([, filas]) => problemaDePrecios(filas)).find(Boolean) || null
 
     if (problema) {
       Swal.fire({ icon: "warning", title: "Revisa los precios", text: problema })
@@ -159,8 +189,9 @@ function Clients() {
       // Si los precios fallan, el cliente ya existe: el siguiente intento lo edita.
       setForm((actual) => ({ ...actual, id: clienteId }))
 
-      if (conPrecios && clienteId && huella(precios.filas) !== huella(precios.leidas)) {
-        await guardarPreciosDeCliente(clienteId, precios.filas)
+      // Cada alcance por separado: guardar uno no toca el general ni las demás ubicaciones.
+      if (clienteId) {
+        for (const [alcance, filas] of cambiados) await guardarPreciosEspeciales(clienteId, alcance || null, filas)
       }
 
       if (conSaldo && clienteId && !(await registrarElSaldo(clienteId, montoDelSaldo, !form.id))) return
@@ -330,10 +361,19 @@ function Clients() {
 
           {(puedeCambiarPrecios || form.id) && (
             <PreciosEspeciales
-              filas={precios.filas}
-              onCambiar={(filas) => setPrecios((actual) => ({ ...actual, filas }))}
+              filas={filasDe(precios.alcance)}
+              onCambiar={(filas) => setPrecios((actual) => ({ ...actual, borradores: { ...actual.borradores, [actual.alcance]: filas } }))}
+              alcances={alcancesDePrecios()}
+              alcance={precios.alcance}
+              onAlcance={(alcance) => setPrecios((actual) => ({ ...actual, alcance }))}
+              general={precios.leidos.general}
               productos={products}
               editable={puedeCambiarPrecios}
+              notaSinPermiso={
+                hasPermission(permissions.CLIENTS) && !soloLectura && !user?.locationId
+                  ? "Sin una ubicación asignada no puedes cambiar precios especiales."
+                  : "Solo consulta."
+              }
               cargando={precios.cargando}
               fallo={precios.fallo}
               moneda={company?.currency}

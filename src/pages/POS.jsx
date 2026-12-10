@@ -379,6 +379,7 @@ function POS() {
     fallo: preciosFallo,
   } = usePreciosDeCliente({
     clienteId: selectedClient?.id || null,
+    ubicacionId: user?.locationId || null,
     sinConexion: modoSinConexion,
     copia: copiaLocal,
     conocidos: preciosConocidos,

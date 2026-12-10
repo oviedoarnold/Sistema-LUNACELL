@@ -94,8 +94,30 @@ describe("descargar la copia local", () => {
     expect(JSON.stringify(copia)).not.toMatch(/costo/)
   })
 
-  it("si no se pudieron leer los precios, lo deja dicho y la copia sigue sirviendo", async () => {
-    montar({ fallarEn: { precios_por_cliente: { select: { code: "XX000", message: "fallo" } } } })
+  // 0059: el de su ubicación vale antes que el general; los de otra ubicación no se guardan.
+  it("guarda los precios que valen en su ubicación, nunca los de otra", async () => {
+    montar({
+      tablasExtra: {
+        precios_por_cliente: [
+          { id: "e1", cliente_id: "c1", producto_id: "p1", precio: 150 },
+          { id: "e2", cliente_id: "c1", producto_id: "p2", precio: 240 },
+        ],
+        precios_por_ubicacion: [
+          { id: "u1", cliente_id: "c1", ubicacion_id: "camion-01", producto_id: "p1", precio: 140 },
+          { id: "u2", cliente_id: "c1", ubicacion_id: "bodega", producto_id: "p2", precio: 120 },
+          { id: "u3", cliente_id: "c3", ubicacion_id: "bodega", producto_id: "p1", precio: 99 },
+        ],
+      },
+    })
+
+    const copia = await descargarCopia({ perfil: PERFIL, ahora })
+
+    expect(copia.preciosPorCliente).toEqual({ c1: { p1: 140, p2: 240 } })
+    expect(JSON.stringify(copia)).not.toMatch(/\b(120|99)\b/)
+  })
+
+  it.each([["precios_por_cliente"], ["precios_por_ubicacion"]])("si no se pudieron leer los precios (%s), lo deja dicho y la copia sigue sirviendo", async (tabla) => {
+    montar({ fallarEn: { [tabla]: { select: { code: "XX000", message: "fallo" } } } })
 
     const copia = await descargarCopia({ perfil: PERFIL, ahora })
 

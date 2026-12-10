@@ -374,6 +374,30 @@ describe("POS: precios por cliente", () => {
     expect(falso.datos.detalle_venta[0]).toMatchObject({ precio: 200 })
   })
 
+  // 0059: vale el de la ubicación que factura (la de la sesión), antes que el general.
+  it("usa el precio de su ubicación antes que el general, y nunca el de otra", async () => {
+    const { falso } = await renderConPrecios()
+
+    falso.datos.precios_por_ubicacion = [
+      { id: "u1", cliente_id: "c1", ubicacion_id: "bodega", producto_id: "p2", precio: 190 },
+      { id: "u2", cliente_id: "c1", ubicacion_id: "bodega", producto_id: "p1", precio: 170 },
+      { id: "u3", cliente_id: "c1", ubicacion_id: "tienda", producto_id: "p2", precio: 150 },
+    ]
+
+    await elegirCliente("Ferremax")
+    expect(filaDeCatalogo("Cemento gris")).toHaveTextContent("L 190.00")
+    expect(filaDeCatalogo("Martillo de uña")).toHaveTextContent("L 170.00")
+
+    agregar("Cemento gris")
+    expect(within(filasDelCarrito()[0]).getByLabelText("Precio de Cemento gris")).toHaveValue("190.00")
+
+    elegirEfectivo()
+    fireEvent.click(facturar())
+
+    await waitFor(() => expect(falso.datos.ventas).toHaveLength(1))
+    expect(falso.datos.detalle_venta[0]).toMatchObject({ precio: 190 })
+  })
+
   it("un cliente sin precios usa el general, y un producto fuera de la lista también", async () => {
     await renderConPrecios()
     await elegirCliente("Ferremax")

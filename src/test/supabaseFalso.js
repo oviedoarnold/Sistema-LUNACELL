@@ -534,12 +534,17 @@ export function crearSupabaseFalso({
     La numeración vive en la base, así que el doble la imita: entrega el
     número guardado y aparta el siguiente.
   */
+  // Como precio_de_venta() (0059): el de la ubicación de la sesión, el general y el del catálogo.
   const precioDeVenta = (producto, clienteId) => {
+    const ubicacion = usuarioDeLaSesion()?.ubicacion_id
+    const deUbicacion = (datos.precios_por_ubicacion || []).find(
+      (e) => e.cliente_id === clienteId && e.producto_id === producto.id && e.ubicacion_id === ubicacion
+    )
     const especial = (datos.precios_por_cliente || []).find(
       (e) => e.cliente_id === clienteId && e.producto_id === producto.id
     )
 
-    return Number(especial?.precio ?? producto.precio)
+    return Number(deUbicacion?.precio ?? especial?.precio ?? producto.precio)
   }
 
   const siguienteCorrelativo = (tipo) => {
@@ -1699,6 +1704,28 @@ export function crearSupabaseFalso({
         datos.precios_por_cliente = [
           ...(datos.precios_por_cliente || []).filter((e) => e.cliente_id !== p_cliente),
           ...p_precios.map((e, i) => ({ id: `pc-${p_cliente}-${i}`, cliente_id: p_cliente, ...e })),
+        ]
+
+        return Promise.resolve({ data: p_precios.length, error: null })
+      }
+
+      if (nombre === "guardar_precios_especiales") {
+        const falla = fallaDe(nombre, "rpc")
+
+        if (falla) return Promise.resolve({ data: null, error: falla })
+
+        const { p_cliente, p_ubicacion, p_precios } = argumentos
+        const tabla = p_ubicacion ? "precios_por_ubicacion" : "precios_por_cliente"
+        const delAlcance = (e) => e.cliente_id === p_cliente && (!p_ubicacion || e.ubicacion_id === p_ubicacion)
+
+        datos[tabla] = [
+          ...(datos[tabla] || []).filter((e) => !delAlcance(e)),
+          ...p_precios.map((e, i) => ({
+            id: `${tabla}-${p_cliente}-${p_ubicacion || "general"}-${i}`,
+            cliente_id: p_cliente,
+            ...(p_ubicacion ? { ubicacion_id: p_ubicacion } : {}),
+            ...e,
+          })),
         ]
 
         return Promise.resolve({ data: p_precios.length, error: null })

@@ -129,6 +129,23 @@ describe("las listas de la aplicación llegan completas", () => {
     expect(Object.values(precios).reduce((total, p) => total + Object.keys(p).length, 0)).toBe(1300)
   })
 
+  // 0059: los de la ubicación de la copia, también sin límite, encima de los generales.
+  it("precios por ubicación: 1200 filas de la propia, ninguna de otra", async () => {
+    montar({
+      precios_por_cliente: [{ id: id(0), cliente_id: "c0", producto_id: "p0", precio: 10 }],
+      precios_por_ubicacion: [
+        ...Array.from({ length: 1200 }, (_, n) => ({ id: id(n), cliente_id: `c${n % 12}`, ubicacion_id: "u1", producto_id: `p${n}`, precio: 8 })),
+        ...Array.from({ length: 50 }, (_, n) => ({ id: id(2000 + n), cliente_id: "c0", ubicacion_id: "u2", producto_id: `q${n}`, precio: 1 })),
+      ],
+    })
+
+    const precios = await traerTodosLosPrecios("u1")
+
+    expect(Object.values(precios).reduce((total, p) => total + Object.keys(p).length, 0)).toBe(1200)
+    expect(precios.c0.p0).toBe(8)
+    expect(Object.keys(precios.c0).some((p) => p.startsWith("q"))).toBe(false)
+  })
+
   it("si falla la lectura, el historial avisa en vez de quedar vacío", async () => {
     globalThis.__supabaseFalso = crearSupabaseFalso({ tablas: { ventas: [] }, fallarEn: { ventas: { message: "boom" } } })
 
