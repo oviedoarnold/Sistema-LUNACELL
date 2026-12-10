@@ -23,6 +23,24 @@ export async function guardarCopia(almacen, copia) {
 export const leerCopia = (almacen, dueno) => almacen.leer("copias", idDeCopia(dueno))
 
 /*
+  Si al usuario lo pasan a otra ubicación (o lo dejan sin ninguna), sus copias de
+  otras ubicaciones se descartan: guardaban los clientes y precios especiales de una
+  cartera que ya no es la suya (0059). Solo copias: las ventas pendientes, la cola y
+  el resto de la base local no se tocan, y siguen sincronizándose como siempre. Las
+  copias de otros usuarios del teléfono tampoco.
+*/
+export const descartarCopiasDeOtrasUbicaciones = (almacen, dueno) =>
+  almacen.transaccion(["copias"], "readwrite", async (t) => {
+    const ajenas = (await t.todos("copias")).filter(
+      (c) => c.empresaId === dueno.empresaId && c.usuarioAuth === dueno.usuarioAuth && c.ubicacionId !== dueno.ubicacionId
+    )
+
+    for (const copia of ajenas) await t.borrar("copias", copia.id)
+
+    return ajenas.length
+  })
+
+/*
   Lo que todavía se puede vender de un producto EN ESTE DISPOSITIVO:
   la existencia de la copia menos lo que este usuario vendió aquí y la copia
   todavía no refleja.

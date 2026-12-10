@@ -169,3 +169,18 @@ export const SELLER_PERMISSIONS = [
   PERMISSIONS.SALES_HISTORY,
   PERMISSIONS.INVENTORY_OWN,
 ]
+
+/*
+  Qué datos le tocan al usuario: su empresa, rol, ubicación y permisos. Los contextos
+  que cargan listas filtradas por la base (clientes, ventas, cotizaciones) las vuelven
+  a leer cuando esta clave cambia, por ejemplo al reasignar al vendedor a otra
+  ubicación. null mientras no hay empresa.
+*/
+export const claveDeAlcance = (user) =>
+  user?.empresa_id
+    ? [user.empresa_id, user.role || "", user.locationId || "", [...(user.permissions || [])].sort().join(",")].join("|")
+    : null
+
+// Lo que, si cambia, cambia qué puede ver o hacer el usuario: el perfil se reemplaza.
+export const alcanceDelPerfil = (perfil) =>
+  JSON.stringify([claveDeAlcance(perfil) || "", Boolean(perfil?.debeCambiar), perfil?.name || ""])
