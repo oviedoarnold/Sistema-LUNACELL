@@ -19,6 +19,12 @@
   - una cotización la crea quien tiene `quotes`, a su nombre, y solo su
     autor o un administrador la cambia o la borra; su detalle sigue a su
     cotización.
+
+  Desde la 0059 el cliente se da de alta con crear_cliente() (el INSERT directo
+  ya no existe: el cliente queda en la cartera de la ubicación en la misma
+  transacción) y cada quien ve y cambia los clientes y cotizaciones de su
+  ubicación. Por eso los empleados de este escenario trabajan en la Tienda, que
+  es lo normal; las carteras se prueban en clientes-por-ubicacion.test.mjs.
 */
 
 import { describe, it, expect, beforeAll, afterAll } from "vitest"
@@ -46,15 +52,15 @@ const fila = async (tabla, id) => (await db.query(`select * from ${tabla} where 
 
 let serie = 0
 
-/* Una cotización guardada directamente, con el autor que pida el caso. */
-async function cotizacionDe(empresa, usuario) {
+/* Una cotización guardada directamente, con el autor y la ubicación que pida el caso. */
+async function cotizacionDe(empresa, usuario, ubicacion) {
   const n = ++serie
 
   const id = (
     await db.query(
-      `insert into cotizaciones (empresa_id, usuario_id, numero, correlativo, total)
-       values ($1, $2, $3, $4, 100) returning id`,
-      [empresa, usuario, `COT-T${n}`, 900000 + n]
+      `insert into cotizaciones (empresa_id, usuario_id, numero, correlativo, total, ubicacion_id)
+       values ($1, $2, $3, $4, 100, $5) returning id`,
+      [empresa, usuario, `COT-T${n}`, 900000 + n, ubicacion]
     )
   ).rows[0].id
 
@@ -78,11 +84,15 @@ async function cotizacionDe(empresa, usuario) {
 async function escenario() {
   const a = await crearEmpresa(db, "Empresa A")
   const b = await crearEmpresa(db, "Empresa B")
-  const vendedor = (permisos, extra = {}) => crearVendedor(db, { empresa: a.empresa, permisos, ...extra })
+  const tienda = (
+    await db.query("insert into ubicaciones (empresa_id, nombre, tipo) values ($1, 'Tienda', 'tienda') returning id", [a.empresa])
+  ).rows[0].id
+  const vendedor = (permisos, extra = {}) => crearVendedor(db, { empresa: a.empresa, ubicacion: tienda, permisos, ...extra })
 
   const e = {
     a,
     b,
+    tienda,
     pos: await vendedor(["pos"]),
     clientes: await vendedor(["clients"]),
     cotiza: await vendedor(["quotes"]),
@@ -99,12 +109,13 @@ async function escenario() {
   e.proveedor = (
     await db.query("insert into proveedores (empresa_id, nombre) values ($1, 'Mayorista') returning id", [a.empresa])
   ).rows[0].id
-  e.deCotiza = await cotizacionDe(a.empresa, e.cotiza.usuario)
+  e.deCotiza = await cotizacionDe(a.empresa, e.cotiza.usuario, tienda)
 
   return e
 }
 
 const NUEVO_CLIENTE = "insert into clientes (empresa_id, nombre) values ($1, $2) returning id"
+const ALTA_DE_CLIENTE = "select public.crear_cliente($1) as r"
 const NUEVO_PROVEEDOR = "insert into proveedores (empresa_id, nombre) values ($1, $2) returning id"
 const NUEVA_COTIZACION = `insert into cotizaciones (empresa_id, usuario_id, numero, correlativo, total)
                           values ($1, $2, $3, $4, 50) returning id`
@@ -116,22 +127,33 @@ describe("SEC-3b clientes: alta con `clients`, `pos` o `quotes`; cambio con `cli
     const e = await escenario()
 
     for (const quien of [e.clientes, e.pos, e.cotiza]) {
-      expect((await como(quien.authId, NUEVO_CLIENTE, [e.a.empresa, `Alta ${++serie}`])).rowCount).toBe(1)
+      const creado = (await como(quien.authId, ALTA_DE_CLIENTE, [`Alta ${++serie}`])).rows[0].r
+
+      expect(creado.empresa_id).toBe(e.a.empresa)
     }
   })
 
   it("C2. quien no tiene ninguna de esas secciones no da de alta clientes", async () => {
     const e = await escenario()
 
-    await expect(como(e.bodega.authId, NUEVO_CLIENTE, [e.a.empresa, "Sin permiso"])).rejects.toMatchObject(RECHAZO)
-    await expect(como(e.compras.authId, NUEVO_CLIENTE, [e.a.empresa, "Sin permiso"])).rejects.toMatchObject(RECHAZO)
+    await expect(como(e.bodega.authId, ALTA_DE_CLIENTE, ["Sin permiso"])).rejects.toMatchObject(RECHAZO)
+    await expect(como(e.compras.authId, ALTA_DE_CLIENTE, ["Sin permiso"])).rejects.toMatchObject(RECHAZO)
   })
 
   it("C3. un inactivo y anon no dan de alta clientes", async () => {
     const e = await escenario()
 
-    await expect(como(e.inactivo.authId, NUEVO_CLIENTE, [e.a.empresa, "Inactivo"])).rejects.toMatchObject(RECHAZO)
-    await expect(como(null, NUEVO_CLIENTE, [e.a.empresa, "Anon"])).rejects.toMatchObject(RECHAZO)
+    await expect(como(e.inactivo.authId, ALTA_DE_CLIENTE, ["Inactivo"])).rejects.toMatchObject(RECHAZO)
+    await expect(como(null, ALTA_DE_CLIENTE, ["Anon"])).rejects.toMatchObject(RECHAZO)
+  })
+
+  // 0059: el INSERT directo no existe para nadie, ni el administrador: el alta pasa por crear_cliente().
+  it("C3b. nadie inserta clientes directamente", async () => {
+    const e = await escenario()
+
+    for (const quien of [e.a, e.clientes, e.pos, e.cotiza]) {
+      await expect(como(quien.authId, NUEVO_CLIENTE, [e.a.empresa, "Directo"])).rejects.toMatchObject(RECHAZO)
+    }
   })
 
   it("C4. con `clients` se cambia un cliente", async () => {
@@ -387,8 +409,8 @@ describe("SEC-3b: privilegios, función y políticas", () => {
         order by 1`
     )
 
+    // 0059: sin clientes_alta; el alta es crear_cliente().
     expect(rows.map((r) => r.p)).toEqual([
-      "clientes:clientes_alta:INSERT",
       "clientes:clientes_cambio:UPDATE",
       "clientes:clientes_lectura:SELECT",
       "cotizaciones:cotizaciones_alta:INSERT",
