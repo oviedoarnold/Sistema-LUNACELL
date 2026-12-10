@@ -178,7 +178,7 @@ export const SELLER_PERMISSIONS = [
 */
 export const claveDeAlcance = (user) =>
   user?.empresa_id
-    ? [user.empresa_id, user.role || "", user.locationId || "", [...(user.permissions || [])].sort().join(",")].join("|")
+    ? [user.empresa_id, user.role || "", user.locationId || "", [...(user.permissions || [])].map(String).sort((a, b) => a.localeCompare(b)).join(",")].join("|")
     : null
 
 // Lo que, si cambia, cambia qué puede ver o hacer el usuario: el perfil se reemplaza.

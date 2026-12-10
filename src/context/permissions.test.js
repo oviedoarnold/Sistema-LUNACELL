@@ -5,6 +5,7 @@ import {
   CONTADOR_PERMISSIONS,
   PERMISSIONS,
   SELLER_PERMISSIONS,
+  claveDeAlcance,
   concedePermiso,
 } from "./permissions"
 
@@ -121,5 +122,17 @@ describe("los conjuntos de permisos", () => {
   it("los permisos de inventario usan los nombres que la base acepta", () => {
     expect(PERMISSIONS.INVENTORY_OWN).toBe("inventory-own")
     expect(PERMISSIONS.INVENTORY_ALL).toBe("inventory-all")
+  })
+})
+
+describe("claveDeAlcance", () => {
+  it("no depende del orden de los permisos y cambia si cambia la ubicación", () => {
+    const base = { empresa_id: "e1", role: "vendedor", locationId: "u1" }
+    const a = claveDeAlcance({ ...base, permissions: ["pos", "clients", "quotes"] })
+
+    expect(a).toBe(claveDeAlcance({ ...base, permissions: ["quotes", "pos", "clients"] }))
+    expect(a).toBe("e1|vendedor|u1|clients,pos,quotes")
+    expect(claveDeAlcance({ ...base, locationId: "u2", permissions: ["pos", "clients", "quotes"] })).not.toBe(a)
+    expect(claveDeAlcance({ role: "vendedor" })).toBeNull()
   })
 })
