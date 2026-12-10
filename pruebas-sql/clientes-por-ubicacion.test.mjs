@@ -11,7 +11,7 @@ import { describe, it, expect, beforeAll } from "vitest"
 
 import { usarBaseDePrueba, falla, num } from "./ayudantes.mjs"
 import { escenarioSinConexion, ventaSinConexion, sincronizar, conciliar } from "./escenario-sin-conexion.mjs"
-import { crearEmpresa, crearVendedor } from "./fixtures.mjs"
+import { asociarCliente, crearEmpresa, crearVendedor } from "./fixtures.mjs"
 
 let db
 const { como, fila } = usarBaseDePrueba((base) => {
@@ -84,7 +84,8 @@ describe("la cartera de cada ubicación (0059)", () => {
 
   it("por API, otra ubicación no inserta, no cambia, no ve ni guarda precios especiales del cliente ajeno", async () => {
     const a = await crear(e.ruta2, "Cliente con precio", "0801199900022")
-    await fila(e.ruta2.authId, "select public.guardar_precios_de_cliente($1, $2::jsonb) as r", [a, JSON.stringify([{ producto_id: e.cargador.id, precio: 90 }])])
+    await fila(e.admin.authId, "select public.guardar_precios_especiales($1, null, $2::jsonb) as r", [a, JSON.stringify([{ producto_id: e.cargador.id, precio: 90 }])])
+    await fila(e.ruta2.authId, "select public.guardar_precios_especiales($1, $2, $3::jsonb) as r", [a, e.camion1, JSON.stringify([{ producto_id: e.cargador.id, precio: 85 }])])
 
     expect(await cuantos(e.tiendaVendedor.authId, "update clientes set nombre = 'Cambiado' where id = $1", [a])).toBe(0)
     expect((await filas("select nombre from clientes where id = $1", [a]))[0].nombre).toBe("Cliente con precio")
@@ -92,9 +93,16 @@ describe("la cartera de cada ubicación (0059)", () => {
     expect(await cuantos(e.tiendaVendedor.authId, "select 1 from precios_por_cliente where cliente_id = $1", [a])).toBe(0)
     expect(await cuantos(e.camion1Vendedor.authId, "select 1 from precios_por_cliente where cliente_id = $1", [a])).toBe(1)
 
-    const guardar = falla(fila(e.tiendaVendedor.authId, "select public.guardar_precios_de_cliente($1, '[]'::jsonb) as r", [a]))
-    expect((await guardar).code).toBe("42501")
+    expect(await cuantos(e.tiendaVendedor.authId, "select 1 from precios_por_ubicacion where cliente_id = $1", [a])).toBe(0)
+    expect(await cuantos(e.camion1Vendedor.authId, "select 1 from precios_por_ubicacion where cliente_id = $1", [a])).toBe(1)
+
+    for (const [ubicacion] of [[e.tienda], [e.camion1]]) {
+      const guardar = falla(fila(e.tiendaVendedor.authId, "select public.guardar_precios_especiales($1, $2, '[]'::jsonb) as r", [a, ubicacion]))
+      expect((await guardar).code).toBe("42501")
+    }
+    expect((await falla(fila(e.tiendaVendedor.authId, "select public.guardar_precios_de_cliente($1, '[]'::jsonb) as r", [a]))).code).toBe("42501")
     expect(num((await filas("select precio from precios_por_cliente where cliente_id = $1", [a]))[0].precio)).toBe(90)
+    expect(num((await filas("select precio from precios_por_ubicacion where cliente_id = $1", [a]))[0].precio)).toBe(85)
 
     const visibles = await como(e.tiendaVendedor.authId, "select distinct ubicacion_id from clientes_ubicaciones")
     expect(visibles.rows.map((r) => r.ubicacion_id)).toEqual([e.tienda].slice(0, visibles.rowCount))
@@ -204,15 +212,26 @@ describe("clientes de otra ubicación por RTN exacto", () => {
 })
 
 describe("pedidos interubicación", () => {
-  it("el origen identifica al cliente del destino con sus precios, sin cartera nueva; el pedido conserva el precio especial", async () => {
+  it("el origen identifica al cliente del destino con los precios del destino, sin cartera nueva; el pedido conserva el precio", async () => {
     const p = await crear(e.ruta2, "Cliente del pedido", "0801199900066")
-    await fila(e.ruta2.authId, "select public.guardar_precios_de_cliente($1, $2::jsonb) as r", [p, JSON.stringify([{ producto_id: e.cargador.id, precio: 80 }])])
+    const especiales = (ubicacion, precios) =>
+      fila(e.admin.authId, "select public.guardar_precios_especiales($1, $2, $3::jsonb) as r", [p, ubicacion, JSON.stringify(precios)])
+
+    // El ejemplo del propietario: general 90, el destino (Camión 01) 85 y el origen (Camión 02) 88.
+    await asociarCliente(db, { empresa: e.empresa, clienteId: p, ubicacion: e.camion2 })
+    await especiales(null, [{ producto_id: e.cargador.id, precio: 90 }, { producto_id: e.cubo.id, precio: 45 }])
+    await especiales(e.camion1, [{ producto_id: e.cargador.id, precio: 85 }])
+    await especiales(e.camion2, [{ producto_id: e.cargador.id, precio: 88 }])
+
+    const carteraAntes = await cartera(p)
 
     const hallado = await buscar(e.entregador, "0801199900066", e.camion1)
     expect(hallado.estado).toBe("encontrado")
     expect(hallado.cliente).toEqual({ id: p, nombre: "Cliente del pedido", rtn: "0801199900066" })
-    expect(num(hallado.precios[e.cargador.id])).toBe(80)
-    expect(await ve(e.entregador, "clientes", p)).toBe(false)
+    // Solo los precios que valen en el destino: ni el del origen ni la lista de otra ubicación.
+    expect(Object.fromEntries(Object.entries(hallado.precios).map(([k, v]) => [k, num(v)]))).toEqual({ [e.cargador.id]: 85, [e.cubo.id]: 45 })
+    // El origen sigue sin ver la lista del destino: solo la de su propia ubicación.
+    expect(await cuantos(e.entregador.authId, "select 1 from precios_por_ubicacion where cliente_id = $1 and ubicacion_id = $2", [p, e.camion1])).toBe(0)
 
     const pedido = await fila(
       e.entregador.authId,
@@ -220,13 +239,18 @@ describe("pedidos interubicación", () => {
          p_cobros => '[]'::jsonb, p_fecha_vencimiento => '2030-01-01', p_clave_idempotencia => $4) as r`,
       [e.camion1, p, JSON.stringify([{ producto_id: e.cargador.id, cantidad: 1 }]), randomUUID()]
     )
-    expect(num((await filas("select precio from pedido_detalle where pedido_id = $1", [pedido.pedido_id]))[0].precio)).toBe(80)
-    expect((await cartera(p)).map((x) => x.ubicacion_id)).toEqual([e.camion1])
+    expect(num((await filas("select precio from pedido_detalle where pedido_id = $1", [pedido.pedido_id]))[0].precio)).toBe(85)
+
+    // Cambiar el precio después no toca el pedido ni su factura.
+    await especiales(e.camion1, [{ producto_id: e.cargador.id, precio: 70 }])
+    expect(num((await filas("select precio from pedido_detalle where pedido_id = $1", [pedido.pedido_id]))[0].precio)).toBe(85)
 
     const factura = await fila(e.ruta2.authId, "select public.facturar_pedido($1) as r", [pedido.pedido_id])
     const venta = (await filas("select cliente_id, ubicacion_id, usuario_nombre from ventas where id = $1", [factura.venta_id]))[0]
     expect(venta).toEqual({ cliente_id: p, ubicacion_id: e.camion1, usuario_nombre: (await filas("select nombre from usuarios where id = $1", [e.ruta2.usuario]))[0].nombre })
-    expect((await cartera(p)).map((x) => x.ubicacion_id)).toEqual([e.camion1])
+    expect(num((await filas("select precio from detalle_venta where venta_id = $1", [factura.venta_id]))[0].precio)).toBe(85)
+    // Ni buscar, ni entregar, ni facturar cambian la cartera.
+    expect(await cartera(p)).toEqual(carteraAntes)
   })
 
   it("un cliente que no es de la cartera del destino no se puede enviar", async () => {

@@ -31,16 +31,18 @@
 --     que el cliente fuera de la cartera de la ubicación que factura. Entregar un pedido
 --     no asocia el cliente al origen: la participación logística no hace cartera;
 --   · un saldo inicial asocia su cliente a la ubicación del saldo;
---   · los precios especiales los cambia quien tiene «clients» y el cliente en su cartera
---     (o el administrador). Siguen siendo por cliente, como decidió la 0057.
+--   · los precios especiales tienen dos niveles: el general del cliente (precios_por_cliente,
+--     solo el administrador) y el de una ubicación (precios_por_ubicacion, el administrador
+--     o el vendedor con «clients» en SU ubicación, para clientes de su cartera). Vale el
+--     de la ubicación que factura, luego el general y luego el del catálogo.
 --
 -- Clientes de otra ubicación: buscar_cliente_por_rtn() con el RTN exacto (13 o 14
 -- dígitos). Sin coincidencias parciales por nombre ni teléfono, con un límite por hora,
 -- devolviendo solo lo mínimo y anotando cada búsqueda. Sin RTN, con RTN repetido o
 -- ambiguo: lo asocia el administrador (asociar_cliente_a_ubicacion).
 --   · Para vender (sin p_destino): lo agrega a la cartera de quien busca.
---   · Para un pedido (con p_destino): solo lo identifica, con sus precios especiales,
---     entre los clientes de la cartera del destino. No asocia nada.
+--   · Para un pedido (con p_destino): solo lo identifica, con los precios especiales que
+--     valen en el destino, entre los clientes de la cartera del destino. No asocia nada.
 --
 -- Datos anteriores: la cartera se llena solo con evidencia de operaciones comerciales,
 -- nunca con la ubicación actual de quien creó al cliente: la ubicación de cada venta
@@ -58,8 +60,11 @@
 -- ventas.usuario_id) al registrarla. Lo pone la base, nunca el navegador. Las anteriores
 -- quedan NULL: la pantalla muestra el nombre actual del usuario y lo marca como tal.
 --
--- No cambia facturas, pagos, saldos, precios ni identificadores existentes. No toca las
--- funciones de venta, cobro, pedidos ni reportes: lo nuevo son disparadores y políticas.
+-- No cambia facturas, pagos, saldos, pedidos, precios ni identificadores existentes: los
+-- precios especiales que ya existen siguen siendo los generales de su cliente. De las
+-- funciones de venta, cobro, pedidos y reportes solo cambia de dónde sale el precio
+-- especial: precio_de_venta() y entregar_pedido() lo leen de precio_especial(). Lo demás
+-- son disparadores y políticas.
 
 -- ─────────────────────────────────────────────────────────
 -- LA CARTERA
@@ -383,7 +388,7 @@ grant execute on function public.crear_cliente(text, text, text, text, text, uui
 /*
   Sin p_destino: agrega a la cartera de quien busca al cliente con ese RTN exacto.
   Con p_destino: identifica, entre la cartera del destino, al cliente de un pedido y
-  devuelve sus precios especiales; no asocia nada.
+  devuelve los precios especiales que valen en el destino; no asocia nada.
   Respuestas: { estado: vinculado | ya_en_cartera | encontrado | no_encontrado | ambiguo }.
   Errores: 42501 sin permiso; CU001 RTN no válido; CU004 demasiadas búsquedas; CU006.
 */
@@ -462,9 +467,12 @@ begin
       'estado', 'encontrado',
       'cliente', jsonb_build_object('id', v_cliente.id, 'nombre', v_cliente.nombre, 'rtn', v_cliente.rtn),
       'precios', coalesce((
-        select jsonb_object_agg(e.producto_id, e.precio)
-          from public.precios_por_cliente e
-         where e.cliente_id = v_cliente.id and e.empresa_id = v_empresa
+        select jsonb_object_agg(x.producto_id, public.precio_especial(v_empresa, v_cliente.id, x.producto_id, p_destino))
+          from (select e.producto_id from public.precios_por_cliente e
+                 where e.cliente_id = v_cliente.id and e.empresa_id = v_empresa
+                union
+                select u.producto_id from public.precios_por_ubicacion u
+                 where u.cliente_id = v_cliente.id and u.empresa_id = v_empresa and u.ubicacion_id = p_destino) x
       ), '{}'::jsonb)
     );
   end if;
@@ -670,10 +678,138 @@ revoke execute on function public.saldo_inicial_en_cartera() from public, anon, 
 -- PRECIOS ESPECIALES
 -- ─────────────────────────────────────────────────────────
 /*
-  La función de la 0057 con un solo cambio: quien no es administrador solo guarda los
-  precios de un cliente de la cartera de su ubicación. Errores: LP001; 42501.
+  Dos niveles (decisión del propietario, FASE B complementaria, 2026-12-10):
+
+    precios_por_cliente    el precio especial GENERAL del cliente (0042), igual que hoy.
+                           Vale en todas las ubicaciones de su cartera. Solo lo cambia el
+                           administrador.
+    precios_por_ubicacion  el precio especial del cliente EN UNA UBICACIÓN. Lo cambia el
+                           administrador o, con «clients», el vendedor de esa ubicación,
+                           para los clientes de su cartera.
+
+  El precio que vale, en este orden: el de la ubicación que factura, el general del
+  cliente y el del catálogo (precio_especial y precio_de_venta). Quitar el de la
+  ubicación devuelve el general; quitar también el general, el del catálogo.
+
+  Los precios de la 0042 y la 0057 se quedan donde están, como precios generales: no
+  se copian a ninguna ubicación. La tabla nueva es aparte para que la aplicación
+  anterior, que lee precios_por_cliente, nunca vea precios de una ubicación, y para
+  que la reversión pueda devolver las funciones anteriores sin perder ninguno.
+
+  Quién puso cada precio: actualizado_por y actualizado_en, como en la 0057. El precio
+  queda en la ubicación donde se puso aunque su autor cambie de ubicación.
 */
-create or replace function public.guardar_precios_de_cliente(p_cliente uuid, p_precios jsonb)
+
+create table if not exists public.precios_por_ubicacion (
+  id              uuid primary key default gen_random_uuid(),
+  empresa_id      uuid not null references public.empresas (id),
+  cliente_id      uuid not null,
+  ubicacion_id    uuid not null,
+  producto_id     uuid not null,
+  precio          numeric(12,2) not null check (precio > 0),
+  creado_en       timestamptz not null default now(),
+  actualizado_en  timestamptz not null default now(),
+  actualizado_por uuid references public.usuarios (id) on delete set null,
+
+  constraint precios_por_ubicacion_cliente_de_la_empresa
+    foreign key (cliente_id, empresa_id) references public.clientes (id, empresa_id) on delete cascade,
+  constraint precios_por_ubicacion_ubicacion_de_la_empresa
+    foreign key (ubicacion_id, empresa_id) references public.ubicaciones (id, empresa_id),
+  constraint precios_por_ubicacion_producto_de_la_empresa
+    foreign key (producto_id, empresa_id) references public.productos (id, empresa_id),
+  constraint precios_por_ubicacion_unico unique (cliente_id, ubicacion_id, producto_id)
+);
+
+create index if not exists idx_precios_por_ubicacion_ubicacion
+  on public.precios_por_ubicacion (empresa_id, ubicacion_id);
+create index if not exists idx_precios_por_ubicacion_producto
+  on public.precios_por_ubicacion (producto_id);
+
+comment on table public.precios_por_ubicacion is
+  'Precio especial de un cliente en una ubicación (0059). Va antes que el general (precios_por_cliente) y que el del catálogo.';
+comment on column public.precios_por_ubicacion.actualizado_por is
+  'Usuario que puso el precio vigente (al crearlo o al cambiar su importe). No es un historial.';
+
+alter table public.precios_por_ubicacion enable row level security;
+
+revoke all on public.precios_por_ubicacion from public, anon, authenticated, service_role;
+grant select on public.precios_por_ubicacion to authenticated, service_role;
+
+-- Se ven los del cliente que se ve, y de una ubicación: el administrador y el contador,
+-- todas; los demás, solo los de la suya. Los de otra ubicación no llegan al navegador.
+drop policy if exists precios_por_ubicacion_lectura on public.precios_por_ubicacion;
+create policy precios_por_ubicacion_lectura on public.precios_por_ubicacion
+  for select to authenticated
+  using (
+    empresa_id = (select public.empresa_del_usuario())
+    and public.cliente_en_mi_cartera(cliente_id)
+    and (
+      (select public.usuario_es_admin())
+      or (select public.usuario_es_contador())
+      or ubicacion_id = (select public.ubicacion_del_usuario())
+    )
+  );
+
+drop trigger if exists impedir_escritura_del_contador on public.precios_por_ubicacion;
+create trigger impedir_escritura_del_contador
+  before insert or update or delete or truncate on public.precios_por_ubicacion
+  for each statement execute function public.impedir_escritura_del_contador();
+
+/* El precio especial que vale en esa ubicación: el suyo o el general. NULL si no hay. */
+create or replace function public.precio_especial(p_empresa uuid, p_cliente uuid, p_producto uuid, p_ubicacion uuid)
+returns numeric
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select coalesce(
+    (select u.precio from public.precios_por_ubicacion u
+      where u.empresa_id = p_empresa and u.cliente_id = p_cliente
+        and u.producto_id = p_producto and u.ubicacion_id = p_ubicacion),
+    (select e.precio from public.precios_por_cliente e
+      where e.empresa_id = p_empresa and e.cliente_id = p_cliente and e.producto_id = p_producto)
+  )
+$$;
+
+revoke execute on function public.precio_especial(uuid, uuid, uuid, uuid) from public, anon, authenticated;
+
+/*
+  La de la 0042 con la ubicación que factura: la del usuario que registra la venta,
+  leída como la lee registrar_venta_ubicacion() (sus únicas llamadas son esa función y
+  recibir_venta_sin_conexion(), que exige que la venta sea de la ubicación de quien la
+  sincroniza). Mismos argumentos, respuesta y permisos.
+*/
+create or replace function public.precio_de_venta(p_empresa uuid, p_cliente uuid, p_producto uuid)
+returns numeric
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select coalesce(
+    public.precio_especial(p_empresa, p_cliente, p_producto,
+      (select u.ubicacion_id from public.usuarios u where u.auth_id = auth.uid() and u.activo limit 1)),
+    (select p.precio from public.productos p
+      where p.empresa_id = p_empresa and p.id = p_producto)
+  )
+$$;
+
+/*
+  Guarda la lista de precios especiales de un cliente en UN alcance y deja los demás
+  como están: p_ubicacion NULL es el precio general; una ubicación, el de esa ubicación.
+  Lo que no viene en la lista se quita de ese alcance (el precio vuelve al general o al
+  del catálogo). Un guardado a la vez por cliente.
+
+    · El general: solo el administrador.
+    · El de una ubicación: el administrador, o quien tiene «clients» y esa es SU
+      ubicación (la lee la base, no la pantalla). El cliente tiene que estar en la
+      cartera de esa ubicación.
+    · El contador no escribe.
+
+  Errores: LP001 datos; 42501 sin permiso.
+*/
+create or replace function public.guardar_precios_especiales(p_cliente uuid, p_ubicacion uuid, p_precios jsonb)
 returns integer
 language plpgsql
 security definer
@@ -681,13 +817,15 @@ set search_path = ''
 as $$
 declare
   v_empresa uuid := public.empresa_del_usuario();
+  v_admin   boolean := coalesce(public.usuario_es_admin(), false);
   v_usuario uuid;
   v_fila    jsonb;
   v_precio  numeric;
   v_vistos  uuid[] := '{}';
   v_prod    uuid;
 begin
-  if not coalesce(public.usuario_tiene_permiso('clients'), false) or v_empresa is null then
+  if v_empresa is null or coalesce(public.usuario_es_contador(), false)
+     or not coalesce(public.usuario_tiene_permiso('clients'), false) then
     raise exception 'No tienes permiso para cambiar los precios especiales' using errcode = '42501';
   end if;
 
@@ -715,9 +853,22 @@ begin
     raise exception 'El cliente no existe en esta empresa' using errcode = '42501';
   end if;
 
-  -- 0059: el cliente tiene que ser de la cartera de quien guarda.
-  if not public.cliente_en_mi_cartera(p_cliente) then
-    raise exception 'El cliente no pertenece a la cartera de tu ubicación' using errcode = '42501';
+  if p_ubicacion is null then
+    if not v_admin then
+      raise exception 'Solo el administrador cambia el precio especial general' using errcode = '42501';
+    end if;
+  else
+    if not exists (select 1 from public.ubicaciones u where u.id = p_ubicacion and u.empresa_id = v_empresa) then
+      raise exception 'La ubicación no existe en tu empresa' using errcode = '42501';
+    end if;
+
+    if not v_admin and p_ubicacion is distinct from public.ubicacion_del_usuario() then
+      raise exception 'Solo puedes cambiar los precios especiales de tu ubicación' using errcode = '42501';
+    end if;
+
+    if not public.cliente_asociado(p_cliente, p_ubicacion) then
+      raise exception 'El cliente no pertenece a la cartera de esa ubicación' using errcode = '42501';
+    end if;
   end if;
 
   if jsonb_typeof(p_precios) is distinct from 'array' then
@@ -749,23 +900,514 @@ begin
       raise exception 'Cada precio debe ser mayor que cero y tener hasta dos decimales' using errcode = 'LP001';
     end if;
 
-    insert into public.precios_por_cliente (empresa_id, cliente_id, producto_id, precio, actualizado_por)
-    values (v_empresa, p_cliente, v_prod, v_precio, v_usuario)
-    on conflict (cliente_id, producto_id) do update
-      set precio = excluded.precio, actualizado_en = now(), actualizado_por = excluded.actualizado_por
-      where public.precios_por_cliente.precio <> excluded.precio;
+    if p_ubicacion is null then
+      insert into public.precios_por_cliente (empresa_id, cliente_id, producto_id, precio, actualizado_por)
+      values (v_empresa, p_cliente, v_prod, v_precio, v_usuario)
+      on conflict (cliente_id, producto_id) do update
+        set precio = excluded.precio, actualizado_en = now(), actualizado_por = excluded.actualizado_por
+        where public.precios_por_cliente.precio <> excluded.precio;
+    else
+      insert into public.precios_por_ubicacion (empresa_id, cliente_id, ubicacion_id, producto_id, precio, actualizado_por)
+      values (v_empresa, p_cliente, p_ubicacion, v_prod, v_precio, v_usuario)
+      on conflict (cliente_id, ubicacion_id, producto_id) do update
+        set precio = excluded.precio, actualizado_en = now(), actualizado_por = excluded.actualizado_por
+        where public.precios_por_ubicacion.precio <> excluded.precio;
+    end if;
   end loop;
 
-  delete from public.precios_por_cliente e
-   where e.cliente_id = p_cliente
-     and e.empresa_id = v_empresa
-     and e.producto_id <> all (v_vistos);
+  -- Solo se quita lo de este alcance: el general y las demás ubicaciones no se tocan.
+  if p_ubicacion is null then
+    delete from public.precios_por_cliente e
+     where e.cliente_id = p_cliente
+       and e.empresa_id = v_empresa
+       and e.producto_id <> all (v_vistos);
+  else
+    delete from public.precios_por_ubicacion u
+     where u.cliente_id = p_cliente
+       and u.empresa_id = v_empresa
+       and u.ubicacion_id = p_ubicacion
+       and u.producto_id <> all (v_vistos);
+  end if;
 
   return cardinality(v_vistos);
 end $$;
 
+revoke execute on function public.guardar_precios_especiales(uuid, uuid, jsonb) from public, anon;
+grant execute on function public.guardar_precios_especiales(uuid, uuid, jsonb) to authenticated;
+
+/*
+  La de la 0057, para la aplicación anterior: guarda el precio GENERAL, que ahora solo
+  cambia el administrador. Esa aplicación no conoce los precios por ubicación: a quien
+  no es administrador se le pide actualizarla, en vez de cambiar el general. Mismos
+  argumentos, respuesta y permisos.
+*/
+create or replace function public.guardar_precios_de_cliente(p_cliente uuid, p_precios jsonb)
+returns integer
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if not coalesce(public.usuario_es_admin(), false) then
+    raise exception 'Actualiza la aplicación para cambiar los precios especiales de tu ubicación' using errcode = '42501';
+  end if;
+
+  return public.guardar_precios_especiales(p_cliente, null, p_precios);
+end $$;
+
 revoke execute on function public.guardar_precios_de_cliente(uuid, jsonb) from public, anon;
 grant execute on function public.guardar_precios_de_cliente(uuid, jsonb) to authenticated;
+
+/*
+  entregar_pedido de la 0045 con un solo cambio: el precio especial es el de la
+  ubicación que factura el pedido (el destino) o, si no tiene, el general del cliente.
+  Lo demás (existencias, cobros, negociación, idempotencia) no cambia.
+*/
+create or replace function public.entregar_pedido(
+  p_destino            uuid,
+  p_cliente_id         uuid,
+  p_items              jsonb,
+  p_forma_pago         text,
+  p_cobros             jsonb default '[]'::jsonb,
+  p_con_isv            boolean default true,
+  p_fecha_vencimiento  date default null,
+  p_rtn_comprador      text default null,
+  p_nota               text default '',
+  p_clave_idempotencia text default null
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_usuario     usuarios;
+  v_empresa     uuid;
+  v_origen      ubicaciones;
+  v_destino     ubicaciones;
+  v_cliente     clientes;
+  v_emp         empresas;
+  v_forma       text := coalesce(p_forma_pago, '');
+  v_credito     boolean;
+  v_con_isv     boolean := coalesce(p_con_isv, true);
+  v_cobros      jsonb := coalesce(p_cobros, '[]'::jsonb);
+  v_hay_cobros  boolean;
+  v_invalidos   text;
+  v_pedido      pedidos_ubicacion;
+  v_items       jsonb;
+  v_huella      text;
+  v_item        record;
+  v_prod        record;
+  v_disponible  integer;
+  v_especial    numeric;
+  v_referencia  numeric;
+  v_negociado   numeric;
+  v_precio      numeric;
+  v_motivo      text;
+  v_lineas      jsonb := '[]'::jsonb;
+  v_linea       jsonb;
+  v_subtotal    numeric(12,2) := 0;
+  v_tasa        numeric(5,2);
+  v_isv         numeric(12,2);
+  v_total       numeric(12,2);
+  v_cobrado     numeric(12,2) := 0;
+  v_con_tasa    jsonb := '[]'::jsonb;
+  v_cargo       numeric(12,2) := 0;
+  v_tasa_cargo  numeric(5,2);
+  v_correlativo bigint;
+  v_numero      text;
+  v_id          uuid := gen_random_uuid();
+  v_ahora       timestamptz := now();
+begin
+  -- ── quién entrega ──
+  select u.* into v_usuario
+    from usuarios u
+   where u.auth_id = auth.uid()
+     and u.activo
+     and not u.debe_cambiar_contrasena
+   limit 1
+     for share;
+
+  if v_usuario.id is null then
+    raise exception 'Inicia sesión con un usuario activo para entregar pedidos'
+      using errcode = '42501';
+  end if;
+
+  if v_usuario.rol = 'contador' or not usuario_tiene_permiso('pos') then
+    raise exception 'No tienes permiso para entregar pedidos'
+      using errcode = '42501';
+  end if;
+
+  v_empresa := v_usuario.empresa_id;
+
+  if p_clave_idempotencia is null or btrim(p_clave_idempotencia) = '' then
+    raise exception 'Falta la clave del pedido' using errcode = 'PI001';
+  end if;
+
+  -- Dos intentos con la misma clave: el segundo espera y encuentra el primero.
+  perform pg_advisory_xact_lock(hashtextextended('pedido|' || v_empresa::text || '|' || p_clave_idempotencia, 0));
+
+  -- ── la intención, en una forma comparable ──
+  if jsonb_typeof(p_items) is distinct from 'array'
+     or jsonb_array_length(p_items) = 0
+     or jsonb_array_length(p_items) > 200 then
+    raise exception 'El pedido no tiene productos' using errcode = 'PI001';
+  end if;
+
+  if v_forma not in ('contado', 'credito') then
+    raise exception 'Forma de pago desconocida: %', v_forma using errcode = 'PI001';
+  end if;
+
+  v_credito := v_forma = 'credito';
+
+  if jsonb_typeof(v_cobros) is distinct from 'array' then
+    raise exception 'Los medios de pago no son válidos' using errcode = 'LM001';
+  end if;
+
+  v_hay_cobros := jsonb_array_length(v_cobros) > 0;
+
+  begin
+    if exists (
+      select 1
+        from jsonb_array_elements(p_items) e
+       where jsonb_typeof(e) <> 'object'
+          or (e->>'producto_id') is null
+          or (e->>'cantidad') is null
+          or (e->>'cantidad')::integer <= 0
+    ) then
+      raise exception 'Un producto del pedido no es válido' using errcode = 'PI001';
+    end if;
+
+    if exists (
+      select 1
+        from jsonb_array_elements(p_items) e
+       group by (e->>'producto_id')::uuid
+      having count(*) > 1 and count(e->>'precio_negociado') > 0
+    ) then
+      raise exception 'Un producto con precio negociado no puede ir en dos renglones' using errcode = 'LN001';
+    end if;
+
+    select jsonb_agg(
+             jsonb_build_object(
+               'producto_id', x.pid,
+               'cantidad', x.qty,
+               'precio_negociado', x.neg,
+               'motivo', x.mot
+             )
+             order by x.pid
+           )
+      into v_items
+      from (
+        select (e->>'producto_id')::uuid as pid,
+               sum((e->>'cantidad')::integer) as qty,
+               max((e->>'precio_negociado')::numeric) as neg,
+               max(nullif(btrim(coalesce(e->>'motivo_negociacion', '')), '')) as mot
+          from jsonb_array_elements(p_items) e
+         group by 1
+      ) x;
+  exception
+    when invalid_text_representation or numeric_value_out_of_range then
+      raise exception 'Un producto del pedido no es válido' using errcode = 'PI001';
+  end;
+
+  v_huella := concat_ws('|',
+    p_destino::text,
+    p_cliente_id::text,
+    v_forma,
+    v_con_isv::text,
+    coalesce(case when v_credito then p_fecha_vencimiento end::text, '-'),
+    (select string_agg(
+              (i->>'producto_id') || 'x' || (i->>'cantidad') || '@' || coalesce(i->>'precio_negociado', '-')
+                || '/' || coalesce(i->>'motivo', '-'),
+              ',' order by i->>'producto_id')
+       from jsonb_array_elements(v_items) i),
+    case when v_hay_cobros then cobros_normalizados(v_cobros)::text else '[]' end
+  );
+
+  -- ── ¿ya se entregó este mismo pedido? ──
+  select p.* into v_pedido
+    from pedidos_ubicacion p
+   where p.empresa_id = v_empresa
+     and p.clave_idempotencia = p_clave_idempotencia;
+
+  if found then
+    if v_pedido.huella <> v_huella then
+      raise exception 'La clave % ya se usó para otro pedido', p_clave_idempotencia
+        using errcode = 'PI005';
+    end if;
+
+    return resumen_de_pedido(v_pedido.id) || jsonb_build_object('repetido', true);
+  end if;
+
+  -- ── de dónde sale ──
+  if v_usuario.ubicacion_id is null then
+    raise exception 'No tienes una ubicación asignada: el pedido sale de la ubicación donde trabajas'
+      using errcode = 'PI002';
+  end if;
+
+  select * into v_origen from ubicaciones where id = v_usuario.ubicacion_id and empresa_id = v_empresa;
+
+  if not v_origen.activa then
+    raise exception 'La ubicación «%» está desactivada y no puede entregar pedidos', v_origen.nombre
+      using errcode = 'PI002';
+  end if;
+
+  -- ── a dónde va ──
+  select * into v_destino from ubicaciones where id = p_destino and empresa_id = v_empresa;
+
+  if v_destino.id is null then
+    raise exception 'La ubicación destino no existe en tu empresa' using errcode = 'PI003';
+  end if;
+
+  if v_destino.id = v_origen.id then
+    raise exception 'El pedido se envía a otra ubicación. Para vender aquí, genera la factura normal'
+      using errcode = 'PI003';
+  end if;
+
+  if not v_destino.activa then
+    raise exception 'La ubicación «%» está desactivada y no puede recibir pedidos', v_destino.nombre
+      using errcode = 'PI003';
+  end if;
+
+  if not v_destino.vende then
+    raise exception 'La ubicación «%» no factura: elige otra ubicación destino', v_destino.nombre
+      using errcode = 'PI003';
+  end if;
+
+  -- ── a quién ──
+  select * into v_cliente from clientes where id = p_cliente_id and empresa_id = v_empresa;
+
+  if v_cliente.id is null then
+    raise exception 'Selecciona un cliente registrado de tu empresa' using errcode = 'PI004';
+  end if;
+
+  -- ── el ISV ──
+  select * into v_emp from empresas where id = v_empresa;
+
+  if v_destino.emite_fiscal and not v_con_isv and coalesce(v_emp.tasa_isv, 15) > 0 then
+    raise exception 'La ubicación «%» emite facturas fiscales: el pedido lleva ISV', v_destino.nombre
+      using errcode = 'PI009';
+  end if;
+
+  v_tasa := case when v_con_isv then coalesce(v_emp.tasa_isv, 15) else 0 end;
+
+  -- ── la existencia de origen, bajo candado y en orden de producto ──
+  for v_item in
+    select (i->>'producto_id')::uuid as producto_id,
+           (i->>'cantidad')::integer as cantidad,
+           (i->>'precio_negociado')::numeric as negociado,
+           i->>'motivo' as motivo
+      from jsonb_array_elements(v_items) i
+     order by i->>'producto_id'
+  loop
+    select p.id, p.nombre, p.codigo, p.precio into v_prod
+      from productos p
+     where p.id = v_item.producto_id
+       and p.empresa_id = v_empresa
+       and p.activo;
+
+    if not found then
+      raise exception 'Uno de los productos no existe o está inactivo' using errcode = 'PI006';
+    end if;
+
+    select i.cantidad into v_disponible
+      from inventario_ubicacion i
+     where i.ubicacion_id = v_origen.id
+       and i.producto_id = v_item.producto_id
+       for update;
+
+    if v_disponible is null or v_disponible < v_item.cantidad then
+      raise exception 'No hay suficiente «%» en %: hay %, se piden %',
+        v_prod.nombre, v_origen.nombre, coalesce(v_disponible, 0), v_item.cantidad
+        using errcode = 'PI007';
+    end if;
+
+    -- 0059: el de la ubicación que factura (el destino), o el general del cliente.
+    v_especial := public.precio_especial(v_empresa, v_cliente.id, v_item.producto_id, v_destino.id);
+
+    v_referencia := coalesce(v_especial, v_prod.precio);
+    v_negociado  := v_item.negociado;
+    v_motivo     := v_item.motivo;
+    v_precio     := v_referencia;
+
+    -- Las reglas de la 0043: mayor que cero, dos decimales, motivo si baja.
+    if v_negociado is not null then
+      if v_negociado <= 0 or v_negociado <> round(v_negociado, 2) or v_negociado >= 10000000000 then
+        raise exception 'El precio negociado debe ser mayor que cero y tener hasta dos decimales'
+          using errcode = 'LN001';
+      end if;
+
+      if v_motivo is not null and v_motivo not in ('mayoreo', 'cliente_frecuente', 'promocion', 'otro') then
+        raise exception 'El motivo de la negociación no es válido' using errcode = 'LN001';
+      end if;
+
+      if v_negociado = v_referencia then
+        v_negociado := null;
+      elsif v_negociado < v_referencia and v_motivo is null then
+        raise exception 'Bajar el precio necesita un motivo' using errcode = 'LN001';
+      else
+        v_precio := v_negociado;
+      end if;
+    end if;
+
+    v_lineas := v_lineas || jsonb_build_object(
+      'producto_id', v_item.producto_id,
+      'nombre', v_prod.nombre,
+      'codigo', coalesce(v_prod.codigo, ''),
+      'cantidad', v_item.cantidad,
+      'precio', v_precio,
+      'general', v_prod.precio,
+      'especial', v_especial,
+      'referencia', case when v_negociado is not null then v_referencia end,
+      'motivo', case when v_negociado is not null then v_motivo end
+    );
+
+    v_subtotal := v_subtotal + round(v_precio * v_item.cantidad, 2);
+  end loop;
+
+  v_isv   := round(v_subtotal * v_tasa / 100, 2);
+  v_total := v_subtotal + v_isv;
+
+  if v_total <= 0 then
+    raise exception 'El total del pedido debe ser mayor que cero' using errcode = 'PI001';
+  end if;
+
+  -- ── lo que se cobra en origen ──
+  if not v_credito or v_hay_cobros then
+    v_invalidos := medios_de_cobro_invalidos(v_cobros);
+
+    if v_invalidos is not null then
+      raise exception '%', v_invalidos using errcode = 'LM001';
+    end if;
+
+    v_cobrado := round(suma_de_cobros(v_cobros), 2);
+  end if;
+
+  if not v_credito and v_cobrado <> v_total then
+    raise exception 'Los medios de pago suman %, y el total del pedido es %',
+      to_char(v_cobrado, 'FM999999990.00'), to_char(v_total, 'FM999999990.00')
+      using errcode = 'LM002';
+  end if;
+
+  if v_credito and v_cobrado >= v_total then
+    raise exception 'La prima debe ser menor que el total del pedido. Si paga todo, envíalo al contado'
+      using errcode = 'PI010';
+  end if;
+
+  if v_hay_cobros then
+    v_invalidos := cargo_de_cobros_distinto(v_cobros, v_empresa);
+
+    if v_invalidos is not null then
+      raise exception '%', v_invalidos using errcode = 'LM007';
+    end if;
+
+    v_con_tasa := cobros_con_tasa(v_cobros, v_empresa);
+
+    select coalesce(sum((c->>'cargo')::numeric), 0),
+           case
+             when count(*) filter (where c->>'medio' in ('tarjeta', 'enlace')) > 0
+              and count(distinct (c->>'tasa')::numeric) filter (where c->>'medio' in ('tarjeta', 'enlace')) = 1
+              and count(c->>'tasa') filter (where c->>'medio' in ('tarjeta', 'enlace'))
+                  = count(*) filter (where c->>'medio' in ('tarjeta', 'enlace'))
+             then min((c->>'tasa')::numeric) filter (where c->>'medio' in ('tarjeta', 'enlace'))
+           end
+      into v_cargo, v_tasa_cargo
+      from jsonb_array_elements(v_con_tasa) c;
+  end if;
+
+  -- ── el número del pedido ──
+  perform pg_advisory_xact_lock(hashtextextended('pedido-correlativo|' || v_empresa::text, 0));
+
+  select coalesce(max(p.correlativo), 0) + 1 into v_correlativo
+    from pedidos_ubicacion p
+   where p.empresa_id = v_empresa;
+
+  v_numero := 'PED-' || lpad(v_correlativo::text, 6, '0');
+
+  -- ── el pedido ──
+  insert into pedidos_ubicacion (
+    id, empresa_id, numero, correlativo,
+    origen_id, destino_id,
+    cliente_id, nombre_cliente, rtn_comprador,
+    forma_pago, fecha_vencimiento,
+    tasa_isv, subtotal, isv, total,
+    cobrado, cargo_por_medio, tasa_cargo,
+    nota,
+    entregado_por, entregado_por_nombre, entregado_en,
+    clave_idempotencia, huella
+  ) values (
+    v_id, v_empresa, v_numero, v_correlativo,
+    v_origen.id, v_destino.id,
+    v_cliente.id, v_cliente.nombre,
+    coalesce(nullif(btrim(coalesce(p_rtn_comprador, '')), ''), v_cliente.rtn, ''),
+    v_forma, case when v_credito then p_fecha_vencimiento end,
+    v_tasa, v_subtotal, v_isv, v_total,
+    v_cobrado, v_cargo, v_tasa_cargo,
+    left(btrim(coalesce(p_nota, '')), 500),
+    v_usuario.id, v_usuario.nombre, v_ahora,
+    p_clave_idempotencia, v_huella
+  );
+
+  -- ── renglones, descuento en origen y Kardex ──
+  for v_linea in select l from jsonb_array_elements(v_lineas) l loop
+    insert into pedido_detalle (
+      empresa_id, pedido_id, producto_id, nombre, codigo,
+      cantidad, precio, subtotal,
+      precio_general, precio_especial,
+      precio_referencia, negociado_por, negociado_por_nombre, negociado_en, motivo_negociacion
+    ) values (
+      v_empresa, v_id, (v_linea->>'producto_id')::uuid, v_linea->>'nombre', v_linea->>'codigo',
+      (v_linea->>'cantidad')::integer, (v_linea->>'precio')::numeric,
+      round((v_linea->>'precio')::numeric * (v_linea->>'cantidad')::integer, 2),
+      (v_linea->>'general')::numeric, (v_linea->>'especial')::numeric,
+      (v_linea->>'referencia')::numeric,
+      case when v_linea->>'referencia' is not null then v_usuario.id end,
+      case when v_linea->>'referencia' is not null then v_usuario.nombre end,
+      case when v_linea->>'referencia' is not null then v_ahora end,
+      v_linea->>'motivo'
+    );
+
+    update inventario_ubicacion
+       set cantidad = cantidad - (v_linea->>'cantidad')::integer,
+           actualizado_en = v_ahora
+     where ubicacion_id = v_origen.id
+       and producto_id = (v_linea->>'producto_id')::uuid;
+
+    insert into movimientos_inventario (
+      empresa_id, producto_id, usuario_id, pedido_id,
+      ubicacion_id, tipo, cantidad, motivo, fecha
+    ) values (
+      v_empresa, (v_linea->>'producto_id')::uuid, v_usuario.id, v_id,
+      v_origen.id, 'entrega_pedido', -(v_linea->>'cantidad')::integer,
+      'Entrega del pedido ' || v_numero || ', se factura en ' || v_destino.nombre,
+      v_ahora
+    );
+  end loop;
+
+  -- ── el dinero, en la ubicación que lo recibió ──
+  insert into cobros_por_medio (
+    empresa_id, pedido_id, medio, monto, cargo, tasa_cargo, referencia, ubicacion_id, usuario_id, fecha
+  )
+  select v_empresa, v_id, c->>'medio', (c->>'monto')::numeric, (c->>'cargo')::numeric,
+         (c->>'tasa')::numeric, c->>'referencia', v_origen.id, v_usuario.id, v_ahora
+    from jsonb_array_elements(v_con_tasa) c;
+
+  insert into eventos_de_pedido (empresa_id, pedido_id, tipo, usuario_id, usuario_nombre, ubicacion_usuario, detalle)
+  values (
+    v_empresa, v_id, 'entregado', v_usuario.id, v_usuario.nombre, v_origen.id,
+    jsonb_build_object('forma_pago', v_forma, 'total', v_total, 'cobrado', v_cobrado, 'destino_id', v_destino.id)
+  );
+
+  return resumen_de_pedido(v_id) || jsonb_build_object('repetido', false);
+end $$;
+
+revoke execute on function
+  public.entregar_pedido(uuid, uuid, jsonb, text, jsonb, boolean, date, text, text, text)
+from public, anon;
+
+grant execute on function
+  public.entregar_pedido(uuid, uuid, jsonb, text, jsonb, boolean, date, text, text, text)
+to authenticated;
 
 -- ─────────────────────────────────────────────────────────
 -- COTIZACIONES
