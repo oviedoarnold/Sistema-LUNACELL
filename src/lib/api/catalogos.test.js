@@ -514,19 +514,44 @@ describe("clientes", () => {
     expect(cliente.rtn).toBe("0801")
   })
 
-  it("guarda el cliente con la empresa que lo crea", async () => {
+  /*
+    0059: el alta pasa por crear_cliente(), que lo deja en la cartera de la ubicación
+    en la misma transacción. La empresa y la ubicación las pone la base.
+  */
+  it("registra el cliente con crear_cliente, con los datos recortados", async () => {
     const falso = montar()
 
-    await crearCliente({ name: "  Ferremax  " }, EMPRESA)
+    await crearCliente({ name: "  Ferremax  ", rtn: " 0801 " })
 
+    expect(falso.rpc).toHaveBeenCalledWith("crear_cliente", {
+      p_nombre: "Ferremax",
+      p_rtn: "0801",
+      p_telefono: "",
+      p_direccion: "",
+      p_email: "",
+      p_ubicacion: null,
+    })
     expect(falso.datos.clientes[0].nombre).toBe("Ferremax")
-    expect(falso.datos.clientes[0].empresa_id).toBe(EMPRESA)
+  })
+
+  it("el administrador puede indicar la ubicación de la cartera", async () => {
+    const falso = montar()
+
+    await crearCliente({ name: "Ferremax" }, { ubicacionId: "u-tienda" })
+
+    expect(falso.rpc.mock.calls[0][1].p_ubicacion).toBe("u-tienda")
+  })
+
+  it("si el RTN ya es de otra cartera, muestra el mensaje de la base", async () => {
+    montar({ fallarEn: { crear_cliente: { rpc: { code: "CU003", message: "Ya existe un cliente con ese RTN: vincúlalo por RTN" } } } })
+
+    await expect(crearCliente({ name: "Otro", rtn: "0801199900011" })).rejects.toThrow("Ya existe un cliente con ese RTN: vincúlalo por RTN")
   })
 
   it("devuelve el cliente creado ya traducido", async () => {
     montar()
 
-    const creado = await crearCliente({ name: "Ferremax", phone: "9999-0000" }, EMPRESA)
+    const creado = await crearCliente({ name: "Ferremax", phone: "9999-0000" })
 
     expect(creado.name).toBe("Ferremax")
     expect(creado.phone).toBe("9999-0000")
@@ -680,6 +705,20 @@ describe("empresa", () => {
     await expect(actualizarEmpresa("e1", { name: "x" })).rejects.toThrow(
       /No se pudo guardar los datos de la empresa/i
     )
+  })
+
+  // Una actualización que no toca ninguna fila no guardó nada: no es un éxito.
+  it("si la base no actualiza ninguna fila, avisa en vez de dar por guardado", async () => {
+    montar({ tablas: { empresas: [{ id: "otra", nombre: "Antes" }] } })
+
+    await expect(actualizarEmpresa("e1", { name: "x" })).rejects.toThrow(/No se guardaron los datos de la empresa/)
+  })
+
+  it("sin la empresa cargada no intenta guardar", async () => {
+    const falso = montar({ tablas: { empresas: [{ id: "e1", nombre: "Antes" }] } })
+
+    await expect(actualizarEmpresa(undefined, { name: "x" })).rejects.toThrow(/todavía no se han cargado/)
+    expect(falso.datos.empresas[0].nombre).toBe("Antes")
   })
 })
 

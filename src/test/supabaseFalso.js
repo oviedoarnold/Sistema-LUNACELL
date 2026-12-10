@@ -25,6 +25,7 @@ const comoComparable = (valor) => {
 const COMPARADORES = {
   eq: (a, b) => a === b,
   in: (a, b) => b.includes(a),
+  gt: (a, b) => comoComparable(a) > comoComparable(b),
   gte: (a, b) => comoComparable(a) >= comoComparable(b),
   lt: (a, b) => comoComparable(a) < comoComparable(b),
   // `or` llega como lista de [columna, valor] y basta con que uno coincida.
@@ -396,6 +397,8 @@ export function crearSupabaseFalso({
         ).map((r) => ({
           id: r.id || siguienteId(),
           ...valoresPorOmision(nombreTabla),
+          // Como el disparador de la 0059: la cotización nueva es de la ubicación de quien la crea.
+          ...(nombreTabla === "cotizaciones" ? { ubicacion_id: usuarioDeLaSesion()?.ubicacion_id || null } : {}),
           ...r,
         }))
 
@@ -451,6 +454,10 @@ export function crearSupabaseFalso({
       },
       in(columna, valores) {
         estado.filtros.push([columna, valores, "in"])
+        return constructor
+      },
+      gt(columna, valor) {
+        estado.filtros.push([columna, valor, "gt"])
         return constructor
       },
       gte(columna, valor) {
@@ -1507,6 +1514,38 @@ export function crearSupabaseFalso({
           data: (datos.productos || []).map((p) => ({ producto_id: p.id, costo: p.costo ?? 0 })),
           error: null,
         })
+      }
+
+      /*
+        Como crear_cliente() (0059): el cliente nace en la empresa de quien lo registra
+        y queda en la cartera de su ubicación (o la que elige el administrador).
+      */
+      if (nombre === "crear_cliente") {
+        const falla = fallaDe(nombre, "rpc")
+        if (falla) return Promise.resolve({ data: null, error: falla })
+
+        const usuario = usuarioDeLaSesion()
+        const cliente = {
+          id: siguienteId(),
+          empresa_id: usuario?.empresa_id,
+          nombre: argumentos.p_nombre,
+          rtn: argumentos.p_rtn || "",
+          telefono: argumentos.p_telefono || "",
+          direccion: argumentos.p_direccion || "",
+          email: argumentos.p_email || "",
+        }
+        const ubicacion = (usuario?.rol === "admin" && argumentos.p_ubicacion) || usuario?.ubicacion_id || null
+
+        datos.clientes = [...(datos.clientes || []), cliente]
+
+        if (ubicacion) {
+          datos.clientes_ubicaciones = [
+            ...(datos.clientes_ubicaciones || []),
+            { id: siguienteId(), empresa_id: cliente.empresa_id, cliente_id: cliente.id, ubicacion_id: ubicacion, origen: "alta", activa: true },
+          ]
+        }
+
+        return Promise.resolve({ data: cliente, error: null })
       }
 
       if (nombre === "guardar_permisos_usuario") {

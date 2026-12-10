@@ -579,3 +579,10 @@ td.num,th.num{text-align:right;font-family:var(--font-mono);}
   font-size: 11.5px;
   color: var(--steel);
 }
+
+/* Filtro de ubicación del administrador (SelectorDeUbicacion). */
+.selector-de-ubicacion{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;}
+.selector-de-ubicacion label{font-size:13px;font-weight:600;color:var(--text-secondary);}
+.selector-de-ubicacion-aviso{flex-basis:100%;margin:0;font-size:.85rem;color:var(--steel);}
+.pos-cliente-destino{display:flex;gap:8px;align-items:center;}
+.pos-cliente-destino input{flex:1 1 auto;min-width:0;}
