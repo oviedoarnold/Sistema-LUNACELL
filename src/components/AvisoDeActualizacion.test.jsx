@@ -3,11 +3,12 @@ import { act, render, renderHook, screen } from "@testing-library/react"
 
 import AvisoDeActualizacion from "./AvisoDeActualizacion"
 import { bloquearActualizacion, hayOperacionEnCurso } from "../lib/actualizacion/bloqueos"
+import { SEGUNDOS_DE_AVISO } from "../lib/actualizacion/actualizador"
 import { useCarrito } from "../hooks/useCarrito"
 import { useBloqueoDeActualizacion } from "../hooks/useBloqueoDeActualizacion"
 
 /*
-  La actualización obligatoria: aviso, cuenta de 15 segundos, instalación sin
+  La actualización obligatoria: aviso, cuenta de SEGUNDOS_DE_AVISO segundos, instalación sin
   botones, y espera solo mientras recargar destruiría algo o no hay conexión.
 */
 
@@ -37,7 +38,7 @@ function montar({ version = "90bcdbf", publicada = "d6e27e7" } = {}) {
   return { consultar, instalar }
 }
 
-// Monta y espera la primera consulta: desde ahí corren los 15 segundos.
+// Monta y espera la primera consulta: desde ahí corren los SEGUNDOS_DE_AVISO segundos.
 async function montarYConsultar(opciones) {
   const r = montar(opciones)
 
@@ -64,17 +65,17 @@ afterEach(() => {
 })
 
 describe("aviso y cuenta regresiva", () => {
-  it("avisa, cuenta de 15 a 0 e instala sin que nadie pulse nada", async () => {
+  it("avisa, cuenta hasta 0 e instala sin que nadie pulse nada", async () => {
     const { instalar } = montar()
 
     await pasar(0)
-    expect(aviso()).toHaveTextContent("Hay una nueva versión de LUNACELL disponible. Se instalará automáticamente en 15 segundos.")
+    expect(aviso()).toHaveTextContent(`Hay una nueva versión de LUNACELL disponible. Se instalará automáticamente en ${SEGUNDOS_DE_AVISO} segundos.`)
     expect(screen.queryByRole("button")).not.toBeInTheDocument()
 
     await pasar(1000)
-    expect(aviso()).toHaveTextContent("en 14 segundos")
+    expect(aviso()).toHaveTextContent(`en ${SEGUNDOS_DE_AVISO - 1} segundos`)
 
-    await pasar(13000)
+    await pasar((SEGUNDOS_DE_AVISO - 2) * 1000)
     expect(aviso()).toHaveTextContent("en 1 segundo.")
     expect(instalar).not.toHaveBeenCalled()
 
@@ -122,12 +123,12 @@ describe("aviso y cuenta regresiva", () => {
     await pasar(61 * 1000)
     document.dispatchEvent(new Event("visibilitychange"))
     await pasar(0)
-    expect(aviso()).toHaveTextContent("en 15 segundos")
+    expect(aviso()).toHaveTextContent(`en ${SEGUNDOS_DE_AVISO} segundos`)
 
     window.dispatchEvent(new Event("online"))
     await pasar(1000)
     expect(screen.getAllByRole("status")).toHaveLength(1)
-    expect(aviso()).toHaveTextContent("en 14 segundos")
+    expect(aviso()).toHaveTextContent(`en ${SEGUNDOS_DE_AVISO - 1} segundos`)
   })
 })
 
@@ -136,7 +137,7 @@ describe("protege lo que está en curso", () => {
     const retirar = bloquearActualizacion("carrito")
     const { instalar } = await montarYConsultar()
 
-    await pasar(15000)
+    await pasar(SEGUNDOS_DE_AVISO * 1000)
     expect(aviso()).toHaveTextContent("Actualización pendiente. Se instalará automáticamente al finalizar la operación actual.")
 
     await pasar(10 * 60 * 1000)
@@ -152,7 +153,7 @@ describe("protege lo que está en curso", () => {
 
     await pasar(0)
     fijarConexion(false)
-    await pasar(15000)
+    await pasar(SEGUNDOS_DE_AVISO * 1000)
     expect(aviso()).toHaveTextContent("Actualización pendiente. Se instalará automáticamente al recuperar la conexión.")
     expect(instalar).not.toHaveBeenCalled()
 
@@ -165,7 +166,7 @@ describe("protege lo que está en curso", () => {
     sessionStorage.setItem("lunacell:actualizacion", JSON.stringify({ objetivo: "d6e27e7", intentos: 1, ultimo: Date.now() }))
     const { instalar } = await montarYConsultar()
 
-    await pasar(15000)
+    await pasar(SEGUNDOS_DE_AVISO * 1000)
     await pasar(0)
     expect(instalar).not.toHaveBeenCalled()
     expect(aviso()).toHaveTextContent("Se volverá a intentar automáticamente")

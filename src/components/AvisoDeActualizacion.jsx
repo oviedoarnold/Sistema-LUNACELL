@@ -20,7 +20,7 @@ import { VERSION_DEL_FRONTEND } from "../lib/actualizacion/version"
 /*
   Actualización automática obligatoria.
 
-  Cuando se publica una versión nueva, avisa y cuenta 15 segundos. Al llegar
+  Cuando se publica una versión nueva, avisa y cuenta SEGUNDOS_DE_AVISO. Al llegar
   a cero la instala y recarga, sin pedir nada al vendedor y sin opción de
   posponerla. Solo espera si recargar destruiría algo (un carrito, una venta
   o un pedido en envío, un abono abierto, una sincronización) o si no hay
