@@ -609,3 +609,62 @@ describe("administración de usuarios", () => {
     expect(result.current.deleteUser).toBeUndefined()
   })
 })
+
+/*
+  B3: una reasignación de ubicación o un cambio de permisos llega a la pantalla sin
+  esperar a que se renueve la sesión (~1 h) y sin cerrarla. Se vuelve a preguntar al
+  volver a la pestaña y cada REVISION_DEL_PERFIL.
+*/
+describe("el perfil se pone al día con la sesión abierta", () => {
+  const reasignar = (cambios) => {
+    falso.datos.usuarios = falso.datos.usuarios.map((u) => (u.id === "u-vendedor" ? { ...u, ...cambios } : u))
+  }
+
+  it("al volver a la pestaña ve su nueva ubicación y sus permisos, sin cerrar sesión", async () => {
+    const { result } = await renderAuth({ sesionInicial: { user: { id: "auth-vendedor" } } })
+    const antes = result.current.user
+
+    reasignar({ ubicacion_id: "tienda" })
+    falso.datos.permisos_usuario = falso.datos.permisos_usuario.filter((p) => p.seccion !== "sales-history")
+
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"))
+    })
+
+    await waitFor(() => expect(result.current.user.locationId).toBe("tienda"))
+    expect(result.current.user.permissions).toEqual(["pos"])
+    expect(result.current.user.authId).toBe(antes.authId)
+  })
+
+  it("si nada cambió, no reemplaza el perfil (las pantallas no recargan)", async () => {
+    const { result } = await renderAuth({ sesionInicial: { user: { id: "auth-vendedor" } } })
+    const antes = result.current.user
+
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"))
+    })
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+
+    expect(result.current.user).toBe(antes)
+  })
+
+  it("también lo revisa solo, cada REVISION_DEL_PERFIL", async () => {
+    // Se captura la revisión que AuthContext programa y se dispara como lo haría el reloj.
+    const programar = vi.spyOn(globalThis, "setInterval")
+    const { REVISION_DEL_PERFIL } = await import("./AuthContext")
+    const { result } = await renderAuth({ sesionInicial: { user: { id: "auth-vendedor" } } })
+    const revision = programar.mock.calls.find(([, cada]) => cada === REVISION_DEL_PERFIL)
+
+    expect(revision).toBeTruthy()
+    reasignar({ ubicacion_id: "ruta" })
+
+    await act(async () => {
+      revision[0]()
+    })
+
+    await waitFor(() => expect(result.current.user.locationId).toBe("ruta"))
+    programar.mockRestore()
+  })
+})

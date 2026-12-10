@@ -47,15 +47,43 @@ export async function crearEmpresa(cliente, nombre = "Empresa de prueba") {
   return { empresa, usuario, authId }
 }
 
-export async function crearCliente(cliente, empresa, nombre = "Cliente") {
+/*
+  Con la 0059 cada ubicación tiene su cartera. El cliente de prueba de siempre
+  queda en la cartera de todas las ubicaciones que la empresa ya tiene, para que
+  las pruebas que no tratan de carteras sigan comprobando lo mismo. Las de
+  carteras usan `{ cartera: false }` y asocian ellas lo que necesitan.
+*/
+export async function crearCliente(cliente, empresa, nombre = "Cliente", { cartera = true } = {}) {
   const n = siguiente()
 
-  return (
+  const id = (
     await cliente.query(
       "insert into clientes (empresa_id, nombre) values ($1, $2) returning id",
       [empresa, `${nombre} ${n}`]
     )
   ).rows[0].id
+
+  const conCarteras = (await cliente.query("select to_regclass('public.clientes_ubicaciones') is not null as hay")).rows[0].hay
+
+  if (cartera && conCarteras) {
+    await cliente.query(
+      `insert into clientes_ubicaciones (empresa_id, cliente_id, ubicacion_id, origen)
+       select $1, $2, u.id, 'admin' from ubicaciones u where u.empresa_id = $1
+       on conflict (cliente_id, ubicacion_id) do nothing`,
+      [empresa, id]
+    )
+  }
+
+  return id
+}
+
+/* Pone un cliente en la cartera de una ubicación, como lo haría el administrador. */
+export async function asociarCliente(cliente, { empresa, clienteId, ubicacion }) {
+  await cliente.query(
+    `insert into clientes_ubicaciones (empresa_id, cliente_id, ubicacion_id, origen)
+     values ($1, $2, $3, 'admin') on conflict (cliente_id, ubicacion_id) do nothing`,
+    [empresa, clienteId, ubicacion]
+  )
 }
 
 /*

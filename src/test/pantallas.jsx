@@ -268,6 +268,7 @@ const aFilaDeCotizacion = (cotizacion) => ({
   empresa_id: EMPRESA,
   cliente_id: cotizacion.clientId || null,
   usuario_id: USUARIO_PRUEBA.id,
+  ubicacion_id: cotizacion.locationId || null,
 
   numero: cotizacion.quoteNumber,
   correlativo: cotizacion.correlativo ?? 2000,

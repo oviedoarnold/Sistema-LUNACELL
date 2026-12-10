@@ -9,7 +9,7 @@ import { crearConsultaDeConciliaciones, crearEnvio, crearVerificacionEnLinea } f
 import { almacenDeLaApp, EVENTO_DE_VERSION } from "../lib/sinConexion/almacenDeLaApp"
 import { EVENTO_VENTAS_SINCRONIZADAS } from "../lib/sinConexion/eventos"
 import { crearProgramador, hayServidor } from "../lib/sinConexion/conectividad"
-import { antiguedadDeCopia, disponibleLocal, guardarCopia, leerCopia } from "../lib/sinConexion/copiaLocal"
+import { antiguedadDeCopia, descartarCopiasDeOtrasUbicaciones, disponibleLocal, guardarCopia, leerCopia } from "../lib/sinConexion/copiaLocal"
 import { ESTADOS, guardarVenta, marcar, ventasDelUsuario, ventasNoConfirmadas } from "../lib/sinConexion/cola"
 import { codigoCorto, idDelDispositivo } from "../lib/sinConexion/dispositivo"
 import { exportarCifrado } from "../lib/sinConexion/exportacion"
@@ -144,6 +144,16 @@ export function SinConexionProvider({
       sigue = false
     }
   }, [almacen, claveDelDueno, empresaId, authId, ubicacionId, vuelta])
+
+  /*
+    Con el perfil confirmado por el servidor, la copia de una ubicación anterior se
+    descarta (copiaLocal.js). Con un perfil sin conexión no: no se sabe si cambió.
+  */
+  useEffect(() => {
+    if (!almacen || !claveDelDueno || perfilSinConexion) return
+
+    void descartarCopiasDeOtrasUbicaciones(almacen, { empresaId, usuarioAuth: authId, ubicacionId }).catch(() => {})
+  }, [almacen, claveDelDueno, perfilSinConexion, empresaId, authId, ubicacionId])
 
   const vigente = local !== null && local.clave === claveDelDueno
   const ventas = useMemo(() => (vigente ? local.ventas : []), [vigente, local])

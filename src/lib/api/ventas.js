@@ -1,4 +1,5 @@
 import { supabase } from "../supabase"
+import { traerTodo, porFechaDescendente } from "./paginar"
 import { clasificarError } from "../sinConexion/clasificar"
 
 /*
@@ -124,6 +125,10 @@ export function aVentaDeApp(fila, empresa) {
     isoDate: fila.fecha,
     timestamp: new Date(fila.fecha).getTime(),
 
+    // 0059: quién la emitió.
+    usuarioId: fila.usuario_id || "",
+    ...emisorDe(fila),
+
     clientId: fila.cliente_id,
     clientName: nombreCliente,
     customerName: nombreCliente,
@@ -206,14 +211,46 @@ export function aVentaDeApp(fila, empresa) {
   cada vez que cambia el encabezado de la factura.
 */
 export async function traerVentas() {
-  const { data, error } = await supabase
-    .from("ventas")
-    .select(COLUMNAS_VENTA)
-    .order("fecha", { ascending: false })
+  let filas
 
-  if (error) fallo(error, "cargar el historial de facturas")
+  try {
+    filas = await traerTodo(() => supabase.from("ventas").select(COLUMNAS_VENTA))
+  } catch (error) {
+    fallo(error, "cargar el historial de facturas")
+  }
 
-  return data || []
+  return conNombresActuales(filas).then((lista) => lista.sort(porFechaDescendente("fecha")))
+}
+
+/*
+  Quién emitió cada factura. Desde la 0059 la base guarda el nombre del emisor al
+  registrarla (usuario_nombre), y ese es el que se imprime siempre. Las anteriores no
+  lo tienen: se muestra el nombre ACTUAL de su usuario, marcado como tal, sacado de
+  nombres_de_usuarios() (solo id y nombre, de la propia empresa, 100 por llamada).
+  Nunca el de quien la mira o la reimprime. Si la consulta falla, queda sin nombre.
+*/
+const NOMBRES_POR_LLAMADA = 100
+
+async function conNombresActuales(filas) {
+  const ids = [...new Set(filas.filter((f) => !f.usuario_nombre && f.usuario_id).map((f) => f.usuario_id))]
+  const nombres = new Map()
+
+  for (let desde = 0; desde < ids.length; desde += NOMBRES_POR_LLAMADA) {
+    const { data, error } = await supabase.rpc("nombres_de_usuarios", { p_ids: ids.slice(desde, desde + NOMBRES_POR_LLAMADA) })
+
+    if (error) break
+
+    for (const u of data || []) nombres.set(u.id, u.nombre)
+  }
+
+  return filas.map((f) => (nombres.has(f.usuario_id) && !f.usuario_nombre ? { ...f, nombre_actual_del_usuario: nombres.get(f.usuario_id) } : f))
+}
+
+const emisorDe = (fila) => {
+  if (fila.usuario_nombre) return { soldBy: fila.usuario_nombre, soldByEsActual: false }
+  if (fila.nombre_actual_del_usuario) return { soldBy: `${fila.nombre_actual_del_usuario} (nombre actual)`, soldByEsActual: true }
+
+  return { soldBy: "", soldByEsActual: false }
 }
 
 export const conFormaDeApp = (filas, empresa) =>

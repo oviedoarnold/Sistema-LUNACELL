@@ -1,7 +1,8 @@
 /*
-  0042 y 0057 contra PostgreSQL de verdad: productos habituales y precios por
-  cliente. Desde la 0057 los cambia también quien tiene el permiso de Clientes, y
-  cada precio vigente anota quién lo puso.
+  0042, 0057 y 0059 contra PostgreSQL de verdad: productos habituales y precios
+  por cliente. Cada precio vigente anota quién lo puso (0057). Desde la 0059 este es
+  el precio GENERAL del cliente y solo lo cambia el administrador; el de cada
+  ubicación está en precios-por-ubicacion.test.mjs.
 
   Las ventas y los cobros se hacen con las funciones que usa la aplicación. El
   cargador vale 100 de precio general y lleva 15 % de ISV.
@@ -9,7 +10,7 @@
 
 import { describe, it, expect, beforeAll, afterAll } from "vitest"
 
-import { levantarBase, consultarComo, filaComo, enDosSesiones } from "./arnes.mjs"
+import { levantarBase, consultarComo, filaComo } from "./arnes.mjs"
 import { crearCliente, crearEmpresa, crearVendedor } from "./fixtures.mjs"
 import {
   conciliar,
@@ -376,84 +377,36 @@ describe("ventas sin conexión", () => {
 
 
 /*
-  0057: quien tiene el permiso de Clientes administra los precios especiales igual
-  que el administrador, y actualizado_por anota quién puso cada precio vigente.
+  0057 → 0059: el precio general del cliente lo cambia solo el administrador. El
+  vendedor con «clients» cambia el de su ubicación (precios-por-ubicacion.test.mjs);
+  con la función anterior, que es la de la aplicación sin actualizar, se le pide
+  actualizarla y no cambia nada.
 */
-describe("precios especiales del vendedor con permiso de Clientes (0057)", () => {
+describe("la función anterior con el vendedor de Clientes (0057, cambiada por la 0059)", () => {
   const conClientes = (e, extra = {}) =>
     crearVendedor(db, { empresa: e.empresa, ubicacion: e.camion1, permisos: ["pos", "clients"], ...extra })
 
-  const filas = async (cliente) =>
-    (
-      await db.query(
-        `select producto_id, precio::float8 as precio, actualizado_por, actualizado_en
-           from precios_por_cliente where cliente_id = $1 order by producto_id`,
-        [cliente]
-      )
-    ).rows
-
-  it("agrega, modifica y elimina, y el cambio queda guardado", async () => {
+  it("el vendedor no cambia el precio general: se le pide actualizar la aplicación", async () => {
     const e = await escenario()
     const v = await conClientes(e)
 
-    await guardar(v.authId, e.clienteSinPrecios, [{ producto_id: e.cargador.id, precio: 70 }, { producto_id: e.cubo.id, precio: 40 }])
-    expect(await leer(e.clienteSinPrecios)).toHaveLength(2)
+    for (const lista of [[], [{ producto_id: e.cargador.id, precio: 75 }], [{ producto_id: e.cubo.id, precio: 40 }]]) {
+      const error = await fallo(guardar(v.authId, e.clienteA, lista))
+      expect(error.code).toBe("42501")
+      expect(error.message).toMatch(/Actualiza la aplicación/)
+    }
 
-    await guardar(v.authId, e.clienteSinPrecios, [{ producto_id: e.cubo.id, precio: 42.5 }])
-    expect(await leer(e.clienteSinPrecios)).toEqual([{ producto_id: e.cubo.id, precio: 42.5 }])
-
-    await guardar(v.authId, e.clienteSinPrecios, [])
-    expect(await leer(e.clienteSinPrecios)).toEqual([])
+    expect(await leer(e.clienteA)).toEqual([{ producto_id: e.cargador.id, precio: 80 }])
   })
 
-  it("el administrador conserva todo, y el vendedor también cambia lo que puso el administrador", async () => {
+  it("el administrador sigue cambiando el general con ella, y queda anotado", async () => {
     const e = await escenario()
-    const v = await conClientes(e)
-
-    await guardar(v.authId, e.clienteA, [{ producto_id: e.cargador.id, precio: 75 }])
-    expect(await leer(e.clienteA)).toEqual([{ producto_id: e.cargador.id, precio: 75 }])
 
     await guardar(e.admin.authId, e.clienteA, [{ producto_id: e.cargador.id, precio: 85 }, { producto_id: e.cubo.id, precio: 45 }])
-    expect(await leer(e.clienteA)).toHaveLength(2)
-  })
 
-  it("actualizado_por anota a quien crea o cambia el importe, sacado de la sesión", async () => {
-    const e = await escenario()
-    const v = await conClientes(e)
-
-    await guardar(v.authId, e.clienteA, [{ producto_id: e.cargador.id, precio: 80 }, { producto_id: e.cubo.id, precio: 40 }])
-
-    const [primera, segunda] = await filas(e.clienteA)
-    const porProducto = Object.fromEntries([primera, segunda].map((f) => [f.producto_id, f]))
-
-    // El cargador ya valía 80 (lo puso el administrador): no cambia de dueño. El cubo es nuevo.
-    expect(porProducto[e.cargador.id].actualizado_por).toBe(e.admin.usuario)
-    expect(porProducto[e.cubo.id].actualizado_por).toBe(v.usuario)
-
-    await guardar(v.authId, e.clienteA, [{ producto_id: e.cargador.id, precio: 79 }, { producto_id: e.cubo.id, precio: 40 }])
-
-    const despues = Object.fromEntries((await filas(e.clienteA)).map((f) => [f.producto_id, f]))
-    expect(despues[e.cargador.id].actualizado_por).toBe(v.usuario)
-    expect(despues[e.cargador.id].actualizado_en.getTime()).toBeGreaterThanOrEqual(porProducto[e.cargador.id].actualizado_en.getTime())
-  })
-
-  it("guardar la misma lista no cambia quién ni cuándo", async () => {
-    const e = await escenario()
-    const v = await conClientes(e)
-    const antes = await filas(e.clienteA)
-
-    await guardar(v.authId, e.clienteA, [{ producto_id: e.cargador.id, precio: 80 }])
-
-    expect(await filas(e.clienteA)).toEqual(antes)
-  })
-
-  it("no se puede hacer pasar por otro: lo que venga en la lista no cuenta", async () => {
-    const e = await escenario()
-    const v = await conClientes(e)
-
-    await guardar(v.authId, e.clienteSinPrecios, [{ producto_id: e.cargador.id, precio: 70, actualizado_por: e.admin.usuario }])
-
-    expect((await filas(e.clienteSinPrecios))[0].actualizado_por).toBe(v.usuario)
+    const { rows } = await db.query("select producto_id, actualizado_por from precios_por_cliente where cliente_id = $1", [e.clienteA])
+    expect(rows).toHaveLength(2)
+    expect(rows.every((f) => f.actualizado_por === e.admin.usuario)).toBe(true)
   })
 
   it.each([
@@ -474,21 +427,13 @@ describe("precios especiales del vendedor con permiso de Clientes (0057)", () =>
     expect(await leer(e.clienteA)).toEqual([{ producto_id: e.cargador.id, precio: 80 }])
   })
 
-  it("quien no entró no puede llamarla", async () => {
-    const e = await escenario()
-
-    expect((await fallo(guardar(null, e.clienteA, []))).code).toBe("42501")
-    expect(await leer(e.clienteA)).toHaveLength(1)
-  })
-
-  it("un vendedor de otra empresa no cambia clientes ajenos, ni usa productos ajenos", async () => {
+  it("quien no entró, o un vendedor de otra empresa, no cambia nada", async () => {
     const e = await escenario()
     const otra = await escenarioSinConexion(db, { enCamion1: 1 })
     const deOtra = await conClientes(otra)
-    const v = await conClientes(e)
 
+    expect((await fallo(guardar(null, e.clienteA, []))).code).toBe("42501")
     expect((await fallo(guardar(deOtra.authId, e.clienteA, []))).code).toBe("42501")
-    expect((await fallo(guardar(v.authId, e.clienteA, [{ producto_id: otra.cargador.id, precio: 10 }]))).code).toBe("LP001")
     expect((await como(deOtra.authId, "select * from public.precios_por_cliente where cliente_id = $1", [e.clienteA])).rows).toEqual([])
     expect(await leer(e.clienteA)).toEqual([{ producto_id: e.cargador.id, precio: 80 }])
   })
@@ -499,59 +444,5 @@ describe("precios especiales del vendedor con permiso de Clientes (0057)", () =>
 
     expect((await fallo(como(v.authId, "update public.precios_por_cliente set precio = 1"))).code).toBe("42501")
     expect((await fallo(como(v.authId, "delete from public.precios_por_cliente"))).code).toBe("42501")
-  })
-
-  it.each([
-    ["un producto repetido", (e) => [{ producto_id: e.cubo.id, precio: 40 }, { producto_id: e.cubo.id, precio: 41 }]],
-    ["un precio en cero", (e) => [{ producto_id: e.cubo.id, precio: 0 }]],
-    ["más de dos decimales", (e) => [{ producto_id: e.cubo.id, precio: 40.123 }]],
-  ])("al vendedor también se le rechaza %s, sin cambiar nada", async (_, lista) => {
-    const e = await escenario()
-    const v = await conClientes(e)
-
-    expect((await fallo(guardar(v.authId, e.clienteA, lista(e)))).code).toBe("LP001")
-    expect(await leer(e.clienteA)).toEqual([{ producto_id: e.cargador.id, precio: 80 }])
-  })
-
-  it("la venta usa el precio que puso el vendedor, y al quitarlo vuelve el general", async () => {
-    const e = await escenario()
-    const v = await conClientes(e)
-
-    await guardar(v.authId, e.clienteSinPrecios, [{ producto_id: e.cargador.id, precio: 70 }])
-    const conEspecial = await vender(e, e.vendedor.authId, [efectivo(80.5)], { cliente: e.clienteSinPrecios })
-    expect(await laVenta(conEspecial.venta_id)).toMatchObject({ precio: 70, subtotal: 70, isv: 10.5, total: 80.5 })
-
-    await guardar(v.authId, e.clienteSinPrecios, [])
-    const general = await vender(e, e.vendedor.authId, [efectivo(115)], { cliente: e.clienteSinPrecios })
-    expect(await laVenta(general.venta_id)).toMatchObject({ precio: 100, total: 115 })
-
-    // La venta anterior conserva su precio.
-    expect(await laVenta(conEspecial.venta_id)).toMatchObject({ precio: 70, total: 80.5 })
-  })
-
-  it("dos vendedores guardan a la vez el mismo cliente: el segundo espera y su lista queda entera", async () => {
-    const e = await escenario()
-    const uno = await conClientes(e)
-    const dos = await conClientes(e)
-    const enSesion = (lista) => (sesion) =>
-      sesion.query("select public.guardar_precios_de_cliente($1, $2::jsonb) as r", [e.clienteA, JSON.stringify(lista)])
-
-    const { error, espera } = await enDosSesiones(base, db, {
-      primera: { authId: uno.authId, hacer: enSesion([{ producto_id: e.cubo.id, precio: 40 }]) },
-      // La segunda deja al cliente sin precios especiales.
-      segunda: { authId: dos.authId, hacer: enSesion([]) },
-    })
-
-    expect(error).toBeUndefined()
-    expect(espera).toMatch(/^Lock\//)
-    /*
-      Prevalece el último, y su lista queda tal como la envió. Sin el candado del
-      cliente, la segunda no veía el cubo que la primera acababa de agregar y lo
-      dejaba: una lista que nadie guardó.
-    */
-    expect(await leer(e.clienteA)).toEqual([])
-
-    await guardar(dos.authId, e.clienteA, [{ producto_id: e.cargador.id, precio: 60 }])
-    expect((await filas(e.clienteA)).map((f) => f.actualizado_por)).toEqual([dos.usuario])
   })
 })

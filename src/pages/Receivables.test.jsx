@@ -612,6 +612,12 @@ describe("cuando el servidor rechaza", () => {
 })
 
 describe("la clave de idempotencia", () => {
+  /*
+    Solo las llamadas del cobro: al recargar las ventas la pantalla también pide los
+    nombres de quien emitió cada factura anterior (nombres_de_usuarios, 0059).
+  */
+  const cobrosDe = (rpc) => rpc.mock.calls.filter(([nombre]) => nombre === "registrar_abono_de_cuenta")
+
   it("un reintento del mismo cobro conserva la clave", async () => {
     await renderCxC()
 
@@ -629,10 +635,10 @@ describe("la clave de idempotencia", () => {
     await screen.findByRole("alert")
 
     confirmar()
-    await waitFor(() => expect(rpc).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(cobrosDe(rpc)).toHaveLength(2))
 
-    expect(rpc.mock.calls[0][1].p_clave_idempotencia).toBe(
-      rpc.mock.calls[1][1].p_clave_idempotencia
+    expect(cobrosDe(rpc)[0][1].p_clave_idempotencia).toBe(
+      cobrosDe(rpc)[1][1].p_clave_idempotencia
     )
   })
 
@@ -650,10 +656,10 @@ describe("la clave de idempotencia", () => {
     abrirCobro()
     escribirMonto(400)
     confirmar()
-    await waitFor(() => expect(rpc).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(cobrosDe(rpc)).toHaveLength(2))
 
-    expect(rpc.mock.calls[0][1].p_clave_idempotencia).not.toBe(
-      rpc.mock.calls[1][1].p_clave_idempotencia
+    expect(cobrosDe(rpc)[0][1].p_clave_idempotencia).not.toBe(
+      cobrosDe(rpc)[1][1].p_clave_idempotencia
     )
   })
 

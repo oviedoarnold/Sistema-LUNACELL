@@ -11,7 +11,7 @@ import { randomUUID } from "node:crypto"
 import { describe, it, expect, beforeAll, afterAll } from "vitest"
 
 import { levantarBase, consultarComo, enDosSesiones } from "./arnes.mjs"
-import { crearEmpresa, crearCliente, crearVendedor, crearFactura, deudaDe, contar } from "./fixtures.mjs"
+import { crearEmpresa, crearCliente, crearVendedor, crearFactura, deudaDe, contar, asociarCliente } from "./fixtures.mjs"
 
 let base
 let db
@@ -502,6 +502,8 @@ describe("Camión 01 factura el pedido", () => {
   it("si el destino ya no puede facturar, el pedido sigue pendiente", async () => {
     const e = await escenario()
     const camion3 = (await db.query("insert into ubicaciones (empresa_id, nombre, tipo) values ($1, 'Camión 03', 'camion') returning id", [e.empresa])).rows[0].id
+    // 0059: el cliente del pedido tiene que ser de la cartera del destino.
+    await asociarCliente(db, { empresa: e.empresa, clienteId: e.clienteA, ubicacion: camion3 })
     const pedido = await pedidoSimple(e, e.enBodega, { destino: camion3 })
 
     await db.query("update ubicaciones set activa = false where id = $1", [camion3])

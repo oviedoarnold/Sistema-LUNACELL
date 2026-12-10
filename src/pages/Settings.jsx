@@ -10,6 +10,7 @@ import { LocationsContext } from "../context/contexts"
 import { ProductContext } from "../context/contexts"
 import { SalesContext } from "../context/contexts"
 import { useAuth } from "../hooks/useAuth"
+import { useBloqueoDeActualizacion } from "../hooks/useBloqueoDeActualizacion"
 import PorcentajeAdicional from "../components/configuracion/PorcentajeAdicional"
 import TablaDeUsuarios from "../components/configuracion/TablaDeUsuarios"
 
@@ -202,10 +203,24 @@ function Settings() {
     )
   }
 
-  const saveCompany = (
+  /*
+    Guardar espera la respuesta de la base: el aviso de éxito solo sale si de verdad
+    se guardó. Mientras guarda no se puede volver a enviar, y si falla el formulario
+    conserva lo escrito para corregir y reintentar.
+  */
+  const [guardandoEmpresa, setGuardandoEmpresa] = useState(false)
+
+  // Con cambios sin guardar (o guardando), la actualización automática espera.
+  const empresaSinGuardar = guardandoEmpresa || JSON.stringify(companyForm) !== JSON.stringify(buildCompanyForm(company))
+
+  useBloqueoDeActualizacion(empresaSinGuardar, "configuracion-de-empresa")
+
+  const saveCompany = async (
     event
   ) => {
     event.preventDefault()
+
+    if (guardandoEmpresa) return
 
     const name =
       companyForm.name.trim()
@@ -259,24 +274,40 @@ function Settings() {
       return
     }
 
-    setCompany({
-      name,
-      address,
-      phone,
-      currency,
-      taxRate,
+    setGuardandoEmpresa(true)
 
-      fiscal: {
-        rtn: companyForm.rtn.trim(),
-        cai: companyForm.cai.trim(),
-        establecimiento: companyForm.establecimiento,
-        puntoEmision: companyForm.puntoEmision,
-        tipoDocumento: companyForm.tipoDocumento || "01",
-        rangoDesde: companyForm.rangoDesde,
-        rangoHasta: companyForm.rangoHasta,
-        fechaLimiteEmision: companyForm.fechaLimiteEmision,
-      },
-    })
+    try {
+      await setCompany({
+        name,
+        address,
+        phone,
+        currency,
+        taxRate,
+
+        fiscal: {
+          rtn: companyForm.rtn.trim(),
+          cai: companyForm.cai.trim(),
+          establecimiento: companyForm.establecimiento,
+          puntoEmision: companyForm.puntoEmision,
+          tipoDocumento: companyForm.tipoDocumento || "01",
+          rangoDesde: companyForm.rangoDesde,
+          rangoHasta: companyForm.rangoHasta,
+          fechaLimiteEmision: companyForm.fechaLimiteEmision,
+        },
+      })
+    } catch (error) {
+      Swal.fire({
+        icon: "error",
+        title:
+          "No se guardó la configuración",
+        text:
+          error?.message || "No se pudieron guardar los datos de la empresa.",
+      })
+
+      return
+    } finally {
+      setGuardandoEmpresa(false)
+    }
 
     Swal.fire({
       icon: "success",
@@ -1119,8 +1150,10 @@ function Settings() {
               <button
                 type="submit"
                 className="btn btn-primary"
+                disabled={guardandoEmpresa}
+                aria-busy={guardandoEmpresa}
               >
-                Guardar cambios
+                {guardandoEmpresa ? "Guardando…" : "Guardar cambios"}
               </button>
 
               <button

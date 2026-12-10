@@ -34,6 +34,7 @@ import {
   ROLES,
   concedePermiso,
   permisosDelRol,
+  alcanceDelPerfil,
 } from "./permissions"
 
 /*
@@ -118,6 +119,15 @@ async function perfilParaSinConexion(sesion, fallo) {
 export const ESPERA_DEL_SERVIDOR = 5000
 
 const sinRedSegunElNavegador = () => globalThis.navigator?.onLine === false
+
+/*
+  Cada cuánto se vuelve a preguntar el perfil con la sesión abierta. Antes una
+  reasignación de ubicación o un cambio de permisos solo llegaban al renovar la
+  sesión (~1 h): el vendedor seguía viendo la cartera de su ubicación anterior en
+  pantalla. La base ya lo aísla; esto pone la pantalla al día sin cerrar la sesión.
+*/
+export const REVISION_DEL_PERFIL = 2 * 60 * 1000
+
 
 const NOMBRE_DE_USUARIO = /^[a-z0-9._-]{3,30}$/
 
@@ -329,6 +339,64 @@ export function AuthProvider({ children }) {
     }
   }, [])
 
+  const usuarioActual = useRef(null)
+  const authIdEnSesion = user?.authId || null
+
+  useEffect(() => {
+    usuarioActual.current = user
+  }, [user])
+
+  /*
+    Con la sesión abierta, cada REVISION_DEL_PERFIL y al volver a la pestaña se
+    vuelve a leer el perfil. Solo se reemplaza si cambió su alcance (ubicación,
+    rol, permisos): no recarga nada por gusto, no cierra la sesión y, sin red o si
+    la consulta falla, deja todo como estaba. Una cuenta que el servidor ya no
+    reconoce sigue el camino de siempre (onAuthStateChange), no este.
+  */
+  useEffect(() => {
+    if (!supabase || !authIdEnSesion) return
+
+    let vigente = true
+
+    const revisar = async () => {
+      if (sinRedSegunElNavegador()) return
+
+      const turno = turnoDeSesion.current
+      let respuesta
+
+      try {
+        respuesta = await consultarPerfil(authIdEnSesion)
+      } catch {
+        return
+      }
+
+      const { perfil } = respuesta
+      const actual = usuarioActual.current
+
+      if (!vigente || !perfil || turno !== turnoDeSesion.current || actual?.authId !== perfil.authId) return
+      if (alcanceDelPerfil(actual) === alcanceDelPerfil(perfil)) return
+
+      void recordarPerfil(perfil)
+      setUser(perfil)
+    }
+
+    const alVolver = () => {
+      if (document.visibilityState !== "hidden") void revisar()
+    }
+
+    const intervalo = setInterval(() => void revisar(), REVISION_DEL_PERFIL)
+
+    window.addEventListener("focus", alVolver)
+    document.addEventListener("visibilitychange", alVolver)
+
+    return () => {
+      vigente = false
+      clearInterval(intervalo)
+      window.removeEventListener("focus", alVolver)
+      document.removeEventListener("visibilitychange", alVolver)
+    }
+  }, [authIdEnSesion])
+
   /*
     Con nombre de usuario o con correo. La contraseña se comprueba en la
     función de acceso, que lleva la cuenta de intentos y bloquea a los
@@ -377,7 +445,6 @@ export function AuthProvider({ children }) {
     Las ventas sin sincronizar NO se borran: siguen en el teléfono y se
     envían cuando su vendedor vuelva a iniciar sesión.
   */
-  const authIdEnSesion = user?.authId || null
 
   const logout = useCallback(async () => {
     turnoDeSesion.current += 1

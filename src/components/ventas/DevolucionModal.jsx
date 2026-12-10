@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react"
 
 import ModalShell from "../forms/ModalShell"
+import { useBloqueoDeActualizacion } from "../../hooks/useBloqueoDeActualizacion"
 import { registrarDevolucion, registrarReembolsoDeVenta, traerDevolucion } from "../../lib/api/ventas"
 import {
   CONDICIONES,
@@ -49,6 +50,9 @@ function DevolucionModal({ venta, moneda = "L", onCerrar, onCambio }) {
   const [enviando, setEnviando] = useState(false)
   const [error, setError] = useState("")
   const [hecho, setHecho] = useState("")
+
+  // Con el formulario abierto, la actualización automática espera a que se cierre.
+  useBloqueoDeActualizacion(true, "devolucion")
 
   // Lo que llega de la base, con el formulario en blanco y abierto en lo que se puede hacer.
   const aplicar = useCallback((respuesta) => {

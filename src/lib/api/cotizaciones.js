@@ -1,4 +1,5 @@
 import { supabase } from "../supabase"
+import { traerTodo, porFechaDescendente } from "./paginar"
 
 import { pedirCorrelativo } from "./ventas"
 
@@ -78,6 +79,9 @@ export function aCotizacionDeApp(fila, empresa) {
 
     saleId: fila.venta_id,
 
+    // 0059: la ubicación de la cotización. Vacía en las anteriores (ubicación no determinada).
+    locationId: fila.ubicacion_id || "",
+
     company: {
       name: empresa?.name || "",
       address: empresa?.address || "",
@@ -89,14 +93,13 @@ export function aCotizacionDeApp(fila, empresa) {
 }
 
 export async function traerCotizaciones() {
-  const { data, error } = await supabase
-    .from("cotizaciones")
-    .select(COLUMNAS)
-    .order("fecha", { ascending: false })
+  try {
+    const filas = await traerTodo(() => supabase.from("cotizaciones").select(COLUMNAS))
 
-  if (error) fallo(error, "cargar las cotizaciones")
-
-  return data || []
+    return filas.sort(porFechaDescendente("fecha"))
+  } catch (error) {
+    fallo(error, "cargar las cotizaciones")
+  }
 }
 
 export const conFormaDeApp = (filas, empresa) =>
@@ -218,4 +221,16 @@ export async function marcarComoVendida(cotizacionId, ventaId) {
     .eq("id", cotizacionId)
 
   if (error) fallo(error, "enlazar la cotización con la venta")
+}
+
+/*
+  El administrador asigna su ubicación a una cotización anterior a la 0059, que no la
+  tiene. Una sola vez: la base no deja cambiarla después. Sin fila actualizada no se
+  asignó nada (ya tenía ubicación o no es de la empresa).
+*/
+export async function asignarUbicacionACotizacion(id, ubicacionId) {
+  const { data, error } = await supabase.from("cotizaciones").update({ ubicacion_id: ubicacionId }).eq("id", id).select("id")
+
+  if (error) fallo(error, "asignar la ubicación de la cotización")
+  if (!data?.length) throw new Error("No se asignó la ubicación: la cotización ya tiene una o no está disponible.")
 }

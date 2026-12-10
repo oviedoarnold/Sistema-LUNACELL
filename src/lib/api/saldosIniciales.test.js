@@ -15,7 +15,15 @@ import {
 */
 
 const rpc = vi.fn()
-const consulta = { select: vi.fn(), order: vi.fn() }
+/* Cada página que pida la consulta sale de `respuestas`, en orden (paginar.js). */
+let respuestas = []
+const consulta = {
+  select: vi.fn(),
+  order: vi.fn(),
+  limit: vi.fn(),
+  gt: vi.fn(),
+  then: (resolver, rechazar) => Promise.resolve(respuestas.shift() ?? { data: [], error: null }).then(resolver, rechazar),
+}
 const from = vi.fn(() => consulta)
 
 vi.mock("../supabase", () => ({
@@ -28,8 +36,8 @@ vi.mock("../supabase", () => ({
 beforeEach(() => {
   rpc.mockReset()
   from.mockClear()
-  consulta.select.mockReset().mockReturnValue(consulta)
-  consulta.order.mockReset()
+  respuestas = []
+  for (const metodo of ["select", "order", "limit", "gt"]) consulta[metodo].mockReset().mockReturnValue(consulta)
 })
 
 const fila = (extra = {}) => ({
@@ -86,20 +94,24 @@ describe("aSaldoInicialDeApp", () => {
 })
 
 describe("traerSaldosIniciales", () => {
-  it("lee la tabla con sus abonos y cambios, por fecha de corte", async () => {
-    consulta.order.mockReturnValueOnce(consulta).mockResolvedValueOnce({ data: [fila()], error: null })
+  it("lee la tabla con sus abonos y cambios, página por página, y la ordena por fecha de corte", async () => {
+    respuestas = [
+      { data: [fila({ id: "s1", fecha_corte: "2026-11-30" }), fila({ id: "s2", fecha_corte: "2026-10-31" })], error: null },
+      { data: [], error: null },
+    ]
 
     const saldos = await traerSaldosIniciales()
 
     expect(from).toHaveBeenCalledWith("saldos_iniciales_cliente")
     expect(consulta.select).toHaveBeenCalledWith(expect.stringContaining("abonos_saldo_inicial"))
-    expect(consulta.order.mock.calls.map((c) => c[0])).toEqual(["fecha_corte", "id"])
-    expect(saldos).toHaveLength(1)
+    expect(consulta.order).toHaveBeenCalledWith("id", { ascending: true })
+    expect(consulta.gt).toHaveBeenCalledWith("id", "s2")
+    expect(saldos.map((s) => s.id)).toEqual(["s2", "s1"])
   })
 
-  it("si la base falla, avisa con un mensaje propio", async () => {
+  it("si una página falla, avisa con un mensaje propio y no devuelve la lista a medias", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {})
-    consulta.order.mockReturnValueOnce(consulta).mockResolvedValueOnce({ data: null, error: { message: "boom" } })
+    respuestas = [{ data: [fila()], error: null }, { data: null, error: { message: "boom" } }]
 
     await expect(traerSaldosIniciales()).rejects.toThrow("No se pudieron cargar los saldos iniciales.")
   })

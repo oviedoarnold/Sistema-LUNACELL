@@ -315,9 +315,13 @@ describe("0036: 6. el contador no modifica nada por llamadas directas", () => {
   it("el rechazo lo da el disparador aunque la función lo deje pasar", async () => {
     const e = await escenario()
 
-    // El contador tiene `pos` y `sales-history`: las funciones solas lo dejarían cobrar.
+    /*
+      El contador tiene `pos` y `sales-history`: las funciones solas lo dejarían cobrar.
+      Desde la 0059 el INSERT directo en clientes ya no es de nadie, así que el
+      disparador se comprueba con un UPDATE, que el privilegio todavía permite.
+    */
     await expect(
-      como(e.contador.authId, "insert into clientes (empresa_id, nombre) values ($1, 'X')", [e.a.empresa])
+      como(e.contador.authId, "update clientes set nombre = 'X' where id = $1", [e.clienteId])
     ).rejects.toThrow(/solo consulta/)
   })
 

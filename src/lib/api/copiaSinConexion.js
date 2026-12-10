@@ -107,7 +107,7 @@ export async function descargarCopia({ perfil, ahora = () => new Date() }) {
       (lista) => ({ lista }),
       () => ({ fallo: true })
     ),
-    traerTodosLosPrecios().then(
+    traerTodosLosPrecios(ubicacionId).then(
       (porCliente) => ({ porCliente }),
       () => ({ fallo: true })
     ),

@@ -210,7 +210,7 @@ describe("SalesHistory: filtros", () => {
   it("filtra por forma de pago", async () => {
     await renderHistory([factura(), aCredito()])
 
-    fireEvent.change(screen.getByRole("combobox"), {
+    fireEvent.change(screen.getByRole("combobox", { name: "Filtrar por tipo de pago" }), {
       target: { value: "credito" },
     })
 

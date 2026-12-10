@@ -15,7 +15,7 @@
     borra el almacenamiento local, la base local ni la sesión.
 */
 
-export const SEGUNDOS_DE_AVISO = 15
+export const SEGUNDOS_DE_AVISO = 6
 export const CADA_CUANTO = 5 * 60 * 1000
 export const ESPERA_ENTRE_CONSULTAS = 60 * 1000
 

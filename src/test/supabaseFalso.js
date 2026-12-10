@@ -25,6 +25,7 @@ const comoComparable = (valor) => {
 const COMPARADORES = {
   eq: (a, b) => a === b,
   in: (a, b) => b.includes(a),
+  gt: (a, b) => comoComparable(a) > comoComparable(b),
   gte: (a, b) => comoComparable(a) >= comoComparable(b),
   lt: (a, b) => comoComparable(a) < comoComparable(b),
   // `or` llega como lista de [columna, valor] y basta con que uno coincida.
@@ -396,6 +397,8 @@ export function crearSupabaseFalso({
         ).map((r) => ({
           id: r.id || siguienteId(),
           ...valoresPorOmision(nombreTabla),
+          // Como el disparador de la 0059: la cotización nueva es de la ubicación de quien la crea.
+          ...(nombreTabla === "cotizaciones" ? { ubicacion_id: usuarioDeLaSesion()?.ubicacion_id || null } : {}),
           ...r,
         }))
 
@@ -451,6 +454,10 @@ export function crearSupabaseFalso({
       },
       in(columna, valores) {
         estado.filtros.push([columna, valores, "in"])
+        return constructor
+      },
+      gt(columna, valor) {
+        estado.filtros.push([columna, valor, "gt"])
         return constructor
       },
       gte(columna, valor) {
@@ -527,12 +534,17 @@ export function crearSupabaseFalso({
     La numeración vive en la base, así que el doble la imita: entrega el
     número guardado y aparta el siguiente.
   */
+  // Como precio_de_venta() (0059): el de la ubicación de la sesión, el general y el del catálogo.
   const precioDeVenta = (producto, clienteId) => {
+    const ubicacion = usuarioDeLaSesion()?.ubicacion_id
+    const deUbicacion = (datos.precios_por_ubicacion || []).find(
+      (e) => e.cliente_id === clienteId && e.producto_id === producto.id && e.ubicacion_id === ubicacion
+    )
     const especial = (datos.precios_por_cliente || []).find(
       (e) => e.cliente_id === clienteId && e.producto_id === producto.id
     )
 
-    return Number(especial?.precio ?? producto.precio)
+    return Number(deUbicacion?.precio ?? especial?.precio ?? producto.precio)
   }
 
   const siguienteCorrelativo = (tipo) => {
@@ -1509,6 +1521,38 @@ export function crearSupabaseFalso({
         })
       }
 
+      /*
+        Como crear_cliente() (0059): el cliente nace en la empresa de quien lo registra
+        y queda en la cartera de su ubicación (o la que elige el administrador).
+      */
+      if (nombre === "crear_cliente") {
+        const falla = fallaDe(nombre, "rpc")
+        if (falla) return Promise.resolve({ data: null, error: falla })
+
+        const usuario = usuarioDeLaSesion()
+        const cliente = {
+          id: siguienteId(),
+          empresa_id: usuario?.empresa_id,
+          nombre: argumentos.p_nombre,
+          rtn: argumentos.p_rtn || "",
+          telefono: argumentos.p_telefono || "",
+          direccion: argumentos.p_direccion || "",
+          email: argumentos.p_email || "",
+        }
+        const ubicacion = (usuario?.rol === "admin" && argumentos.p_ubicacion) || usuario?.ubicacion_id || null
+
+        datos.clientes = [...(datos.clientes || []), cliente]
+
+        if (ubicacion) {
+          datos.clientes_ubicaciones = [
+            ...(datos.clientes_ubicaciones || []),
+            { id: siguienteId(), empresa_id: cliente.empresa_id, cliente_id: cliente.id, ubicacion_id: ubicacion, origen: "alta", activa: true },
+          ]
+        }
+
+        return Promise.resolve({ data: cliente, error: null })
+      }
+
       if (nombre === "guardar_permisos_usuario") {
         const falla = fallaDe(nombre, "rpc")
         if (falla) return Promise.resolve({ data: null, error: falla })
@@ -1660,6 +1704,28 @@ export function crearSupabaseFalso({
         datos.precios_por_cliente = [
           ...(datos.precios_por_cliente || []).filter((e) => e.cliente_id !== p_cliente),
           ...p_precios.map((e, i) => ({ id: `pc-${p_cliente}-${i}`, cliente_id: p_cliente, ...e })),
+        ]
+
+        return Promise.resolve({ data: p_precios.length, error: null })
+      }
+
+      if (nombre === "guardar_precios_especiales") {
+        const falla = fallaDe(nombre, "rpc")
+
+        if (falla) return Promise.resolve({ data: null, error: falla })
+
+        const { p_cliente, p_ubicacion, p_precios } = argumentos
+        const tabla = p_ubicacion ? "precios_por_ubicacion" : "precios_por_cliente"
+        const delAlcance = (e) => e.cliente_id === p_cliente && (!p_ubicacion || e.ubicacion_id === p_ubicacion)
+
+        datos[tabla] = [
+          ...(datos[tabla] || []).filter((e) => !delAlcance(e)),
+          ...p_precios.map((e, i) => ({
+            id: `${tabla}-${p_cliente}-${p_ubicacion || "general"}-${i}`,
+            cliente_id: p_cliente,
+            ...(p_ubicacion ? { ubicacion_id: p_ubicacion } : {}),
+            ...e,
+          })),
         ]
 
         return Promise.resolve({ data: p_precios.length, error: null })

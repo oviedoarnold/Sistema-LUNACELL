@@ -15,7 +15,12 @@ import SearchInput from "../components/crud/SearchInput"
 import { ProductContext } from "../context/contexts"
 import { ClientsContext } from "../context/contexts"
 import { QuotesContext } from "../context/contexts"
+import { LocationsContext } from "../context/contexts"
 import { useAuth } from "../hooks/useAuth"
+import { useFiltroDeUbicacion } from "../hooks/useFiltroDeUbicacion"
+import SelectorDeUbicacion from "../components/ubicacion/SelectorDeUbicacion"
+import UbicacionDeCotizacion from "../components/ubicacion/UbicacionDeCotizacion"
+import { asignarUbicacionACotizacion } from "../lib/api/cotizaciones"
 import { claveDeIdempotencia } from "../utils/ids"
 
 import QuoteTemplate from "../components/QuoteTemplate"
@@ -81,11 +86,27 @@ function Quotes() {
   } = useContext(ClientsContext)
 
   const {
-    quotes = [],
+    quotes: todasLasCotizaciones = [],
     cargando: cargandoCotizaciones,
     addQuote,
     deleteQuote: quitarCotizacion,
+    refrescarCotizaciones,
   } = useContext(QuotesContext)
+
+  /*
+    0059: el administrador filtra por ubicación (la suya al entrar, otra, todas o las
+    de ubicación no determinada) y asigna la de las anteriores. El vendedor recibe de
+    la base solo las de su ubicación.
+  */
+  const filtroDeUbicacion = useFiltroDeUbicacion()
+  const { filtrar: filtrarPorUbicacion } = filtroDeUbicacion
+  const quotes = useMemo(() => filtrarPorUbicacion(todasLasCotizaciones), [filtrarPorUbicacion, todasLasCotizaciones])
+  const { locations = [] } = useContext(LocationsContext) || {}
+
+  const asignarUbicacion = async (id, ubicacionId) => {
+    await asignarUbicacionACotizacion(id, ubicacionId)
+    await refrescarCotizaciones?.()
+  }
 
   /*
     El contador consulta las cotizaciones guardadas: sin armar una nueva,
@@ -964,6 +985,8 @@ function Quotes() {
           placeholder="Buscar por cliente o número..."
           etiqueta="Buscar cotización por cliente o número"
         />
+
+        <SelectorDeUbicacion filtro={filtroDeUbicacion} conSinDeterminar />
       </div>
 
       {cargandoCotizaciones ? (
@@ -1025,6 +1048,10 @@ function Quotes() {
                         quote={quote}
                       />
                     </div>
+
+                    {filtroDeUbicacion.visible && (
+                      <UbicacionDeCotizacion cotizacion={quote} ubicaciones={locations} onAsignar={asignarUbicacion} />
+                    )}
                   </div>
                 </div>
 

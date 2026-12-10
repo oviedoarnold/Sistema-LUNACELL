@@ -187,6 +187,55 @@ describe("Settings: datos de la empresa", () => {
   })
 })
 
+/*
+  Guardar espera la respuesta de la base: el aviso de éxito solo si de verdad se
+  guardó; si no, el error y el formulario con lo escrito. Con cambios sin guardar
+  la actualización automática espera.
+*/
+describe("Settings: guardar los datos de la empresa", () => {
+  const dialogo = async () => (await import("sweetalert2")).default
+  const titulos = (Swal) => Swal.fire.mock.calls.map(([o]) => o?.title)
+  const guardar = () => fireEvent.click(screen.getByRole("button", { name: "Guardar cambios" }))
+
+  it("guarda y solo entonces avisa que se guardó", async () => {
+    const falso = await renderSettings()
+    const Swal = await dialogo()
+
+    escribir("name", "Ferretería Renovada")
+    guardar()
+
+    await waitFor(() => expect(titulos(Swal)).toContain("Configuración guardada"))
+    expect(falso.datos.empresas[0].nombre).toBe("Ferretería Renovada")
+  })
+
+  it("si la base no guarda ninguna fila, avisa el error y conserva lo escrito", async () => {
+    const falso = await renderSettings()
+    const Swal = await dialogo()
+
+    // La fila ya no es la de la empresa cargada: el UPDATE no toca nada.
+    falso.datos.empresas = falso.datos.empresas.map((e) => ({ ...e, id: "otra-empresa" }))
+    escribir("name", "No se guarda")
+    guardar()
+
+    await waitFor(() => expect(titulos(Swal)).toContain("No se guardó la configuración"))
+    expect(titulos(Swal)).not.toContain("Configuración guardada")
+    expect(campo("name")).toHaveValue("No se guarda")
+    expect(screen.getByRole("button", { name: "Guardar cambios" })).toBeEnabled()
+  })
+
+  it("con cambios sin guardar, la actualización automática espera", async () => {
+    await renderSettings()
+    const { hayOperacionEnCurso } = await import("../lib/actualizacion/bloqueos")
+
+    expect(hayOperacionEnCurso()).toBe(false)
+    escribir("name", "Cambio pendiente")
+    expect(hayOperacionEnCurso()).toBe(true)
+
+    fireEvent.click(screen.getByRole("button", { name: /deshacer/i }))
+    expect(hayOperacionEnCurso()).toBe(false)
+  })
+})
+
 describe("Settings: datos fiscales", () => {
   it("avisa cuando no hay CAI configurado", async () => {
     await renderSettings()

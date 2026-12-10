@@ -2,12 +2,22 @@ import { useCallback, useEffect, useMemo, useState } from "react"
 
 import { ClientsContext } from "./contexts"
 import { useAuth } from "../hooks/useAuth"
+import { claveDeAlcance } from "./permissions"
 
 import {
   traerClientes,
   crearCliente,
   actualizarCliente,
 } from "../lib/api/catalogos"
+import { traerCarteras } from "../lib/api/carteras"
+
+// Nunca rechaza: sin carteras la lista de clientes sigue funcionando.
+const leerCarteras = () =>
+  traerCarteras().catch((error) => {
+    console.error("No se pudieron cargar las carteras de clientes:", error)
+
+    return null
+  })
 
 function ClientsProvider({ children }) {
   const { user } = useAuth()
@@ -16,16 +26,26 @@ function ClientsProvider({ children }) {
   const [empresaCargada, setEmpresaCargada] = useState(null)
   const [error, setError] = useState("")
 
+  /*
+    En qué ubicaciones está cada cliente (0059): { clienteId: [ubicacionId] }. null si
+    no se pudo leer; entonces nada se filtra por cartera (la base ya decidió qué
+    clientes llegan) y la pantalla no muestra ubicaciones.
+  */
+  const [carteras, setCarteras] = useState(null)
+
   const empresaId = user?.empresa_id
 
   /*
     Se deriva en lugar de encenderse dentro del efecto: mientras la empresa
     del usuario no coincida con la ya cargada, la pantalla está esperando.
   */
-  const cargando = Boolean(empresaId) && empresaCargada !== empresaId
+  // Se recarga también si cambia la ubicación, el rol o los permisos (claveDeAlcance).
+  const alcance = claveDeAlcance(user)
+
+  const cargando = Boolean(alcance) && empresaCargada !== alcance
 
   useEffect(() => {
-    if (!empresaId) {
+    if (!alcance) {
       return
     }
 
@@ -42,27 +62,34 @@ function ClientsProvider({ children }) {
         if (vigente) setError(e.message)
       })
       .finally(() => {
-        if (vigente) setEmpresaCargada(empresaId)
+        if (vigente) setEmpresaCargada(alcance)
       })
+
+    void leerCarteras().then((leidas) => {
+      if (vigente) setCarteras(leidas)
+    })
 
     return () => {
       vigente = false
     }
-  }, [empresaId])
+  }, [alcance])
 
   const refrescar = useCallback(async () => {
-    setClients(await traerClientes())
+    const [lista, leidas] = await Promise.all([traerClientes(), leerCarteras()])
+
+    setClients(lista)
+    setCarteras(leidas)
   }, [])
 
   const addClient = useCallback(
-    async (cliente) => {
-      const creado = await crearCliente(cliente, empresaId)
+    async (cliente, opciones) => {
+      const creado = await crearCliente(cliente, opciones)
 
       await refrescar()
 
       return creado
     },
-    [empresaId, refrescar]
+    [refrescar]
   )
 
   const updateClient = useCallback(
@@ -81,14 +108,16 @@ function ClientsProvider({ children }) {
   const value = useMemo(
     () => ({
       clients,
+      carteras,
       cargando,
       error,
+      refrescarClientes: refrescar,
 
       addClient,
       updateClient,
       getClientById,
     }),
-    [clients, cargando, error, addClient, updateClient, getClientById]
+    [clients, carteras, cargando, error, refrescar, addClient, updateClient, getClientById]
   )
 
   return (

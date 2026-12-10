@@ -1,6 +1,7 @@
 import { useState } from "react"
 
 import ModalShell from "../forms/ModalShell"
+import { useBloqueoDeActualizacion } from "../../hooks/useBloqueoDeActualizacion"
 import FormField from "../forms/FormField"
 
 import { anularFacturaDePedido, anularVenta } from "../../lib/api/ventas"
@@ -29,6 +30,9 @@ function AnularVentaModal({ venta, ubicacion, moneda = "L", razon = null, onCerr
   const [tratamiento, setTratamiento] = useState(TRATAMIENTOS_DEL_DINERO[0].id)
   const [enCurso, setEnCurso] = useState(false)
   const [error, setError] = useState("")
+
+  // Con el formulario abierto, la actualización automática espera a que se cierre.
+  useBloqueoDeActualizacion(true, "anulacion")
 
   const credito = isCreditSale(venta)
   // La factura de un pedido (0051): la mercadería salió de otra ubicación y el dinero se cobró en el pedido.

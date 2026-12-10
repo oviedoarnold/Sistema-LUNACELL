@@ -9,6 +9,8 @@ import Swal from "sweetalert2"
 
 import { LocationsContext, SalesContext } from "../context/contexts"
 import { useAuth } from "../hooks/useAuth"
+import { useFiltroDeUbicacion } from "../hooks/useFiltroDeUbicacion"
+import SelectorDeUbicacion from "../components/ubicacion/SelectorDeUbicacion"
 
 import {
   esVentaAnulada,
@@ -99,7 +101,12 @@ function SalesHistory() {
     abonos se siguen viendo dentro de cada factura, porque son parte de su
     historia; lo que ya no existe es la forma de crear uno desde aquí.
   */
-  const { sales = [], refrescarVentas } = useContext(SalesContext)
+  const { sales: todasLasVentas = [], refrescarVentas } = useContext(SalesContext)
+
+  // El administrador elige qué ubicación ver (la suya al entrar); al vendedor la base ya le da solo la suya.
+  const filtroDeUbicacion = useFiltroDeUbicacion()
+  const { filtrar: filtrarPorUbicacion } = filtroDeUbicacion
+  const sales = useMemo(() => filtrarPorUbicacion(todasLasVentas), [filtrarPorUbicacion, todasLasVentas])
 
   /*
     Anular: el administrador en cualquier ubicación; el vendedor con
@@ -406,6 +413,8 @@ function SalesHistory() {
       {/* FILTROS */}
       <div className="toolbar">
 
+        <SelectorDeUbicacion filtro={filtroDeUbicacion} />
+
         <SearchInput
           value={search}
           onChange={(event) => setSearch(event.target.value)}
@@ -448,8 +457,12 @@ function SalesHistory() {
       {sales.length === 0 ? (
         <EmptyState
           Icono={FaFileInvoiceDollar}
-          titulo="No hay facturas registradas"
-          descripcion="Las ventas que generes desde Facturar aparecerán aquí."
+          titulo={todasLasVentas.length > 0 ? "No hay facturas en esta ubicación" : "No hay facturas registradas"}
+          descripcion={
+            todasLasVentas.length > 0
+              ? "Elige otra ubicación o «Todas las ubicaciones»."
+              : "Las ventas que generes desde Facturar aparecerán aquí."
+          }
         />
       ) : (
         <div
@@ -504,6 +517,8 @@ function SalesHistory() {
                         {" · "}
 
                         {sale.date}
+
+                        {filtroDeUbicacion.visible && nombreDeUbicacion(sale.locationId) && ` · ${nombreDeUbicacion(sale.locationId)}`}
                       </span>
 
                       <div className="badges">

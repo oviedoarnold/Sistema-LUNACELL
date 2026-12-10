@@ -1,4 +1,5 @@
 import { supabase } from "../supabase"
+import { traerTodo } from "./paginar"
 
 /*
   Traduce entre los nombres de la base, en español, y los que ya usan las
@@ -301,24 +302,41 @@ export async function desactivarProducto(id) {
 // ── CLIENTES ───────────────────────────────────────────────
 
 export async function traerClientes() {
-  const { data, error } = await supabase
-    .from("clientes")
-    .select("*")
-    .order("nombre")
+  try {
+    const filas = await traerTodo(() => supabase.from("clientes").select("*"))
 
-  if (error) fallo(error, "cargar los clientes")
-
-  return (data || []).map(aClienteDeApp)
+    return filas
+      .sort((a, b) => String(a.nombre).localeCompare(String(b.nombre), "es") || String(a.id).localeCompare(String(b.id)))
+      .map(aClienteDeApp)
+  } catch (error) {
+    fallo(error, "cargar los clientes")
+  }
 }
 
-export async function crearCliente(cliente, empresaId) {
-  const { data, error } = await supabase
-    .from("clientes")
-    .insert(aClienteDeBase(cliente, empresaId))
-    .select("*")
-    .single()
+/*
+  El alta pasa por crear_cliente() (0059): en la misma transacción el cliente queda
+  en la cartera de la ubicación de quien lo registra. El administrador puede elegir
+  la ubicación. Los rechazos con mensaje propio (falta el nombre, el RTN ya existe en
+  otra cartera, sin ubicación) se muestran tal cual: dicen qué hacer.
+*/
+const RECHAZOS_DE_CLIENTE = new Set(["CU001", "CU003", "CU006"])
 
-  if (error) fallo(error, "crear el cliente")
+export async function crearCliente(cliente, { ubicacionId = null } = {}) {
+  const datos = aClienteDeBase(cliente, null)
+  const { data, error } = await supabase.rpc("crear_cliente", {
+    p_nombre: datos.nombre,
+    p_rtn: datos.rtn,
+    p_telefono: datos.telefono,
+    p_direccion: datos.direccion,
+    p_email: datos.email,
+    p_ubicacion: ubicacionId || null,
+  })
+
+  if (error) {
+    if (RECHAZOS_DE_CLIENTE.has(error.code)) throw new Error(error.message)
+
+    fallo(error, "crear el cliente")
+  }
 
   return aClienteDeApp(data)
 }
@@ -432,7 +450,9 @@ export async function traerEmpresa() {
 export async function actualizarEmpresa(id, empresa) {
   const fiscal = empresa.fiscal || {}
 
-  const { error } = await supabase
+  if (!id) throw new Error("No se guardaron los datos de la empresa: todavía no se han cargado.")
+
+  const { data, error } = await supabase
     .from("empresas")
     .update({
       nombre: String(empresa.name || "").trim(),
@@ -450,8 +470,12 @@ export async function actualizarEmpresa(id, empresa) {
       fecha_limite_emision: fiscal.fechaLimiteEmision || null,
     })
     .eq("id", id)
+    .select("id")
 
   if (error) fallo(error, "guardar los datos de la empresa")
+
+  // Sin fila actualizada no se guardó nada (sin permiso o sin empresa): no es un éxito.
+  if (!data?.length) throw new Error("No se guardaron los datos de la empresa: no tienes permiso o la empresa no existe.")
 }
 
 /*

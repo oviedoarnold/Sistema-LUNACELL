@@ -1,4 +1,5 @@
 import { supabase } from "../supabase"
+import { traerTodo } from "./paginar"
 
 /*
   Saldos iniciales de cuentas por cobrar (0058): lo que un cliente ya debía antes
@@ -54,19 +55,19 @@ export function aSaldoInicialDeApp(fila) {
 
 /* Los que el usuario puede ver: la base decide (administrador, su ubicación o el contador). */
 export async function traerSaldosIniciales() {
-  const { data, error } = await supabase
-    .from("saldos_iniciales_cliente")
-    .select(SELECCION)
-    .order("fecha_corte", { ascending: true })
-    .order("id", { ascending: true })
+  let filas
 
-  if (error) {
+  try {
+    filas = await traerTodo(() => supabase.from("saldos_iniciales_cliente").select(SELECCION))
+  } catch (error) {
     console.error("No se pudieron cargar los saldos iniciales:", error)
 
-    throw new Error("No se pudieron cargar los saldos iniciales.")
+    throw new Error("No se pudieron cargar los saldos iniciales.", { cause: error })
   }
 
-  return (data || []).map(aSaldoInicialDeApp)
+  return filas
+    .sort((a, b) => String(a.fecha_corte).localeCompare(String(b.fecha_corte)) || String(a.id).localeCompare(String(b.id)))
+    .map(aSaldoInicialDeApp)
 }
 
 /*
