@@ -2,6 +2,7 @@ import { useCallback, useContext, useEffect, useMemo, useState } from "react"
 
 import { ProductContext, SalesContext } from "./contexts"
 import { useAuth } from "../hooks/useAuth"
+import { claveDeAlcance } from "./permissions"
 
 import {
   traerVentas,
@@ -37,10 +38,13 @@ function SalesProvider({ children }) {
 
   const empresaId = user?.empresa_id
 
-  const cargando = Boolean(empresaId) && empresaCargada !== empresaId
+  // Se recarga también si cambia la ubicación, el rol o los permisos (claveDeAlcance).
+  const alcance = claveDeAlcance(user)
+
+  const cargando = Boolean(alcance) && empresaCargada !== alcance
 
   useEffect(() => {
-    if (!empresaId) {
+    if (!alcance) {
       return
     }
 
@@ -64,13 +68,13 @@ function SalesProvider({ children }) {
         setErrorSaldosIniciales(saldos.reason.message)
       }
 
-      setEmpresaCargada(empresaId)
+      setEmpresaCargada(alcance)
     })
 
     return () => {
       vigente = false
     }
-  }, [empresaId])
+  }, [alcance])
 
   /*
     Los datos de la empresa son encabezado de la factura impresa, no

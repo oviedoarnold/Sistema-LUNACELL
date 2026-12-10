@@ -31,6 +31,8 @@ import {
   ventasPorDia,
   ventasRecientes,
 } from "./dashboard/metricas"
+import { useFiltroDeUbicacion } from "../hooks/useFiltroDeUbicacion"
+import SelectorDeUbicacion from "../components/ubicacion/SelectorDeUbicacion"
 
 /*
   Panel de LUNACELL.
@@ -47,7 +49,13 @@ function Dashboard() {
   const { products = [], cargando: cargandoProductos } =
     useContext(ProductContext)
 
-  const { sales = [], saldosIniciales = [], cargando: cargandoVentas } = useContext(SalesContext)
+  const { sales: todasLasVentas = [], saldosIniciales: todosLosSaldos = [], cargando: cargandoVentas } = useContext(SalesContext)
+
+  // El administrador elige la ubicación (la suya al entrar); los indicadores de ventas la siguen.
+  const filtroDeUbicacion = useFiltroDeUbicacion()
+  const { filtrar } = filtroDeUbicacion
+  const sales = useMemo(() => filtrar(todasLasVentas), [filtrar, todasLasVentas])
+  const saldosIniciales = useMemo(() => filtrar(todosLosSaldos, (s) => s.ubicacionId), [filtrar, todosLosSaldos])
   const { clients = [] } = useContext(ClientsContext)
 
   /*
@@ -86,6 +94,8 @@ function Dashboard() {
       <p className="panel-entradilla">
         Resumen general · <span>{todayForDisplay()}</span>
       </p>
+
+      <SelectorDeUbicacion filtro={filtroDeUbicacion} />
 
       {cargando && (
         <p className="panel-cargando" role="status">
