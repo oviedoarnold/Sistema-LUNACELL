@@ -9,7 +9,9 @@ import {
   resolverPedido,
   traerAvisosDePedidos,
   traerBandeja,
+  traerClientesParaPedido,
   traerDetalleDePedido,
+  traerPreciosDePedido,
 } from "./pedidos"
 import { crearSupabaseFalso } from "../../test/supabaseFalso"
 
@@ -276,5 +278,29 @@ describe("rechazar y resolver (0048)", () => {
 
     expect(avisos).toMatchObject({ porResolver: 2, porResolverSinLeer: 1 })
     expect(avisos.ultimos[0]).toMatchObject({ estado: "por_resolver", motivo: "No es de aquí" })
+  })
+})
+
+describe("clientes y precios de la ubicación que factura (0060)", () => {
+  it("la cartera del destino llega con la forma de los clientes de la aplicación, solo con nombre, RTN y teléfono", async () => {
+    const llamadas = montar({
+      clientes_para_pedido: () => ({ data: [{ id: "c1", nombre: "Doña Marta", rtn: "", telefono: "9999-0003" }], error: null }),
+    })
+
+    expect(await traerClientesParaPedido("camion-01")).toEqual([
+      { id: "c1", name: "Doña Marta", rtn: "", phone: "9999-0003", address: "", email: "" },
+    ])
+    expect(llamadas).toEqual([["clientes_para_pedido", { p_destino: "camion-01" }]])
+  })
+
+  it("los precios del destino llegan como números; un cliente ajeno se rechaza con el mensaje de la base", async () => {
+    const llamadas = montar({ precios_de_pedido: () => ({ data: { p1: "85.00" }, error: null }) })
+
+    expect(await traerPreciosDePedido("c1", "camion-01")).toEqual({ p1: 85 })
+    expect(llamadas).toEqual([["precios_de_pedido", { p_cliente: "c1", p_destino: "camion-01" }]])
+
+    montar({ precios_de_pedido: () => ({ data: null, error: { code: "PI004", message: "El cliente no pertenece a la cartera" } }) })
+
+    await expect(traerPreciosDePedido("c2", "camion-01")).rejects.toMatchObject({ motivo: "cliente-requerido", codigo: "PI004", message: "El cliente no pertenece a la cartera" })
   })
 })

@@ -9,7 +9,7 @@ import ClientsProvider from "../context/ClientsContext"
 import SalesProvider from "../context/SalesContext"
 import LocationsProvider from "../context/LocationsContext"
 import { renderizarPantalla } from "../test/pantallas"
-import { agregarProducto as agregar } from "../test/carrito"
+import { agregarProducto as agregar, guardarCliente, llenarAltaDeCliente } from "../test/carrito"
 import POS from "./POS"
 import { hayOperacionEnCurso } from "../lib/actualizacion/bloqueos"
 
@@ -52,7 +52,31 @@ const RESUMEN = {
   repetido: false,
 }
 
-async function renderPOS({ ubicaciones = [BODEGA, CAMION_01, TIENDA, TALLER, CERRADA], entregar, rpcs = {} } = {}) {
+/*
+  La cartera de cada destino (0060), como la devuelve clientes_para_pedido(): la de
+  la prueba más los clientes que se registren o asocien a ese destino durante ella.
+*/
+const aFilaDeCartera = (c) => ({ id: c.id, nombre: c.name, rtn: c.rtn, telefono: c.phone })
+const CARTERAS = { "camion-01": CLIENTES.map(aFilaDeCartera), tienda: CLIENTES.map(aFilaDeCartera) }
+
+const carteraDe = (destino, datos, carteras) => [
+  ...(carteras[destino] || []),
+  ...(datos.clientes_ubicaciones || [])
+    .filter((a) => a.ubicacion_id === destino && a.activa)
+    .map((a) => datos.clientes.find((c) => c.id === a.cliente_id))
+    .filter(Boolean)
+    .map((c) => ({ id: c.id, nombre: c.nombre, rtn: c.rtn, telefono: c.telefono })),
+]
+
+async function renderPOS({
+  ubicaciones = [BODEGA, CAMION_01, TIENDA, TALLER, CERRADA],
+  entregar,
+  rpcs = {},
+  carteras = CARTERAS,
+  rol = "admin",
+  permisos = [],
+  clientes = CLIENTES,
+} = {}) {
   const llamadas = []
   const entregarPedido = (argumentos) => {
     llamadas.push(argumentos)
@@ -76,11 +100,23 @@ async function renderPOS({ ubicaciones = [BODEGA, CAMION_01, TIENDA, TALLER, CER
     </AuthProvider>,
     {
       productos: PRODUCTOS,
-      clientes: CLIENTES,
+      clientes,
       ubicaciones,
+      rolDelUsuario: rol,
+      permisosDelUsuario: permisos,
       existencias: [{ locationId: "bodega", productId: "p1", quantity: 10 }],
       ubicacionOperativa: "bodega",
-      rpcsExtra: { entregar_pedido: entregarPedido, ...rpcs },
+      rpcsExtra: {
+        entregar_pedido: entregarPedido,
+        clientes_para_pedido: ({ p_destino }, { datos }) => ({ data: carteraDe(p_destino, datos, carteras), error: null }),
+        precios_de_pedido: () => ({ data: {}, error: null }),
+        asociar_cliente_a_ubicacion: ({ p_cliente, p_ubicacion }, { datos }) => {
+          datos.clientes_ubicaciones = [...(datos.clientes_ubicaciones || []), { cliente_id: p_cliente, ubicacion_id: p_ubicacion, activa: true }]
+
+          return { data: null, error: null }
+        },
+        ...rpcs,
+      },
       esperar: ["ventas", "ubicaciones"],
     }
   )
@@ -92,9 +128,11 @@ const enviarPedido = () => fireEvent.click(screen.getByRole("button", { name: "E
 const elegirDestino = (id) => fireEvent.change(screen.getByLabelText("Ubicación que factura"), { target: { value: id } })
 const botonDeEnvio = () => screen.getByRole("button", { name: "Entregar y enviar pedido" })
 
+const campoDeCliente = () => screen.getByLabelText(/^Cliente/)
+
 async function elegirCliente(nombre) {
-  fireEvent.focus(screen.getByPlaceholderText(/cliente.../i))
-  fireEvent.click(screen.getByText(nombre))
+  fireEvent.focus(campoDeCliente())
+  fireEvent.click(await screen.findByText(nombre))
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 0))
   })
@@ -182,6 +220,9 @@ describe("POS: enviar un pedido a otra ubicación", () => {
     expect(botonDeEnvio()).toBeDisabled()
 
     elegirDestino("camion-01")
+    // Mientras llega la cartera del destino tampoco se envía.
+    expect(botonDeEnvio()).toBeDisabled()
+    await waitFor(() => expect(botonDeEnvio()).toBeEnabled())
     Swal.fire.mockClear()
     fireEvent.click(botonDeEnvio())
 
@@ -477,10 +518,10 @@ describe("POS: enviar un pedido a otra ubicación", () => {
     elegirEfectivo()
 
     fireEvent.click(screen.getByRole("button", { name: /Contado/ }))
-    expect(screen.getByPlaceholderText(/cliente.../i)).toHaveValue("Ferremax")
+    expect(campoDeCliente()).toHaveValue("Ferremax")
 
     fireEvent.click(screen.getByRole("button", { name: /Crédito/ }))
-    expect(screen.getByPlaceholderText(/cliente.../i)).toHaveValue("Ferremax")
+    expect(campoDeCliente()).toHaveValue("Ferremax")
     expect(casilla()).not.toBeChecked()
     expect(screen.queryByLabelText("Monto del pago parcial")).not.toBeInTheDocument()
 
@@ -506,65 +547,262 @@ describe("POS: enviar un pedido a otra ubicación", () => {
     await renderPOS()
 
     await elegirCliente("Ferremax")
-    expect(screen.getByPlaceholderText(/cliente.../i)).toHaveValue("Ferremax")
+    expect(campoDeCliente()).toHaveValue("Ferremax")
 
     fireEvent.click(screen.getByRole("button", { name: /Crédito/ }))
-    expect(screen.getByPlaceholderText(/cliente.../i)).toHaveValue("")
+    expect(campoDeCliente()).toHaveValue("")
   })
 
 })
 
 /*
-  0059: el cliente del pedido es de la cartera de la ubicación que factura y desde
-  aquí no se ve. Se identifica por su RTN exacto: llegan su id y sus precios
-  especiales, no se agrega a esta cartera y el pedido lleva el cliente original.
+  0060: en «Enviar pedido» el selector muestra la cartera de la ubicación que factura,
+  la que da la base, igual para el administrador y el vendedor, con los precios que
+  valen en ese destino. El campo de RTN aparte ya no existe.
 */
-describe("POS: cliente de la cartera del destino", () => {
-  const ENCONTRADO = {
-    estado: "encontrado",
-    cliente: { id: "c-destino", nombre: "Cliente del camión", rtn: "0801199900066" },
-    precios: { p1: "150.00" },
+describe("POS: clientes y precios de la ubicación que factura (0060)", () => {
+  const GIRA = { id: "c-gira", nombre: "Ferretería La Gira", rtn: "08011999000022", telefono: "9999-0002" }
+  const SIN_RTN = { id: "c-sin-rtn", nombre: "Doña Marta", rtn: "", telefono: "9999-0003" }
+  const COMPARTIDO = { id: "c-compartido", nombre: "Celulares El Centro", rtn: "0801199900004", telefono: "9999-0004" }
+  const ARNOLD = { id: "c-arnold", name: "Arnold", rtn: "0801199900001", phone: "9999-0001", address: "Store", email: "" }
+  const CARTERAS_0060 = { "camion-01": [GIRA, SIN_RTN, COMPARTIDO], tienda: [COMPARTIDO] }
+  const VENDEDOR = { rol: "vendedor", permisos: ["pos", "clients"], clientes: [ARNOLD], carteras: CARTERAS_0060 }
+
+  const opciones = () => [...document.querySelectorAll(".client-dropdown-item b")].map((b) => b.textContent)
+  const buscar = (texto) => {
+    fireEvent.focus(campoDeCliente())
+    fireEvent.change(campoDeCliente(), { target: { value: texto } })
   }
-
-  async function identificar(buscar) {
-    const resultado = await renderPOS({ rpcs: { buscar_cliente_por_rtn: buscar } })
-
+  const esperar = (ms = 0) => act(() => new Promise((resolve) => setTimeout(resolve, ms)))
+  const aPedido = async (destino = "camion-01") => {
     enviarPedido()
-    elegirDestino("camion-01")
-    fireEvent.change(screen.getByLabelText("Cliente de la ubicación que factura (RTN)"), { target: { value: "0801199900066" } })
-    fireEvent.click(screen.getByRole("button", { name: "Identificar" }))
-
-    return resultado
+    elegirDestino(destino)
+    await waitFor(() => expect(screen.queryByText(/^Cargando los clientes/)).not.toBeInTheDocument())
   }
 
-  it("lo identifica por RTN con sus precios especiales y lo envía con su id original", async () => {
-    const buscar = vi.fn(() => ({ data: ENCONTRADO, error: null }))
-    const { llamadas } = await identificar(buscar)
+  it("el vendedor ve la cartera del destino, con y sin RTN, y no la de su ubicación", async () => {
+    await renderPOS(VENDEDOR)
+    await aPedido()
 
-    expect(await screen.findByText("Cliente identificado: Cliente del camión.")).toBeInTheDocument()
-    expect(buscar).toHaveBeenCalledWith({ p_rtn: "0801199900066", p_destino: "camion-01" }, expect.anything())
+    buscar("")
+    expect(opciones()).toEqual(["Ferretería La Gira", "Doña Marta", "Celulares El Centro"])
+    expect(screen.queryByLabelText("Cliente de la ubicación que factura (RTN)")).not.toBeInTheDocument()
+  })
 
+  it("busca por nombre, por RTN y por teléfono", async () => {
+    await renderPOS(VENDEDOR)
+    await aPedido()
+
+    buscar("gira")
+    expect(opciones()).toEqual(["Ferretería La Gira"])
+    buscar("0801199900004")
+    expect(opciones()).toEqual(["Celulares El Centro"])
+    buscar("9999-0003")
+    expect(opciones()).toEqual(["Doña Marta"])
+  })
+
+  it("un cliente sin RTN se elige y se envía con su id", async () => {
+    const { llamadas } = await renderPOS(VENDEDOR)
+    await aPedido()
+
+    await elegirCliente("Doña Marta")
     agregar("Martillo de uña")
     elegirEfectivo()
-    expect(fila("Subtotal")).toHaveTextContent("150.00")
-
     await confirmarEnvio()
-    expect(llamadas[0]).toMatchObject({ p_destino: "camion-01", p_cliente_id: "c-destino" })
+
+    expect(llamadas[0]).toMatchObject({ p_destino: "camion-01", p_cliente_id: "c-sin-rtn", p_rtn_comprador: null })
   })
 
-  it("si no lo encuentra, lo dice y no elige a nadie", async () => {
-    await identificar(() => ({ data: { estado: "no_encontrado" }, error: null }))
+  it("el administrador tampoco ve en el pedido clientes de fuera de la cartera del destino", async () => {
+    await renderPOS({ carteras: CARTERAS_0060, clientes: [...CLIENTES, ARNOLD] })
+    await aPedido("tienda")
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("No hay ningún cliente con ese RTN")
+    buscar("")
+    expect(opciones()).toEqual(["Celulares El Centro"])
+
+    fireEvent.click(screen.getByRole("button", { name: /Vender aquí/ }))
+    buscar("")
+    expect(opciones()).toEqual(["Arnold", "Ferremax"])
   })
 
-  it("al cambiar de destino suelta el cliente identificado", async () => {
-    await identificar(() => ({ data: ENCONTRADO, error: null }))
-    await screen.findByText("Cliente identificado: Cliente del camión.")
+  it("distingue la cartera vacía de un error, y el error se puede reintentar", async () => {
+    let deLaTienda = 0
+    const clientes = vi.fn(({ p_destino }) => {
+      if (p_destino === "tienda") deLaTienda += 1
+
+      if (deLaTienda === 1 && p_destino === "tienda") return { data: null, error: { code: "PI003", message: "La ubicación «Tienda» no puede facturar pedidos: elige otra" } }
+
+      return { data: p_destino === "tienda" ? [COMPARTIDO] : [], error: null }
+    })
+
+    await renderPOS({ ...VENDEDOR, rpcs: { clientes_para_pedido: clientes } })
+    await aPedido("camion-01")
+    expect(screen.getByText(/Camión 01 todavía no tiene clientes en su cartera/)).toBeInTheDocument()
 
     elegirDestino("tienda")
-    agregar("Martillo de uña")
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "No se pudieron cargar los clientes de Tienda. La ubicación «Tienda» no puede facturar pedidos: elige otra"
+    )
+    expect(botonDeEnvio()).toBeDisabled()
 
-    expect(fila("Subtotal")).toHaveTextContent("180.00")
+    fireEvent.click(screen.getByRole("button", { name: "Reintentar" }))
+    expect(await screen.findByText(/Clientes de Tienda/)).toBeInTheDocument()
+    buscar("")
+    expect(opciones()).toEqual(["Celulares El Centro"])
+  })
+
+  it("un fallo sin explicación de la base no repite el mensaje: invita a reintentar", async () => {
+    const clientes = vi.fn(() => ({ data: null, error: { code: "XX000", message: "fallo interno" } }))
+
+    await renderPOS({ ...VENDEDOR, rpcs: { clientes_para_pedido: clientes } })
+    await aPedido("camion-01")
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /^No se pudieron cargar los clientes de Camión 01\. Revisa la conexión e inténtalo de nuevo\.\s*Reintentar$/
+    )
+    expect(botonDeEnvio()).toBeDisabled()
+  })
+
+  it("al cambiar de destino suelta al cliente que no es de la nueva cartera y conserva al que sí", async () => {
+    const precios = vi.fn(() => ({ data: {}, error: null }))
+    await renderPOS({ ...VENDEDOR, rpcs: { precios_de_pedido: precios } })
+    await aPedido()
+
+    await elegirCliente("Ferretería La Gira")
+    elegirDestino("tienda")
+    await waitFor(() => expect(campoDeCliente()).toHaveValue(""))
+
+    await elegirCliente("Celulares El Centro")
+    elegirDestino("camion-01")
+    await esperar()
+    expect(campoDeCliente()).toHaveValue("Celulares El Centro")
+    await waitFor(() => expect(precios).toHaveBeenLastCalledWith({ p_cliente: "c-compartido", p_destino: "camion-01" }, expect.anything()))
+  })
+
+  it("una respuesta tardía de otro destino no se muestra", async () => {
+    const clientes = ({ p_destino }) =>
+      p_destino === "camion-01"
+        ? new Promise((resolve) => setTimeout(() => resolve({ data: [GIRA], error: null }), 30))
+        : { data: [COMPARTIDO], error: null }
+
+    await renderPOS({ ...VENDEDOR, rpcs: { clientes_para_pedido: clientes } })
+    enviarPedido()
+    elegirDestino("camion-01")
+    elegirDestino("tienda")
+    await esperar(60)
+
+    buscar("")
+    expect(opciones()).toEqual(["Celulares El Centro"])
+  })
+
+  it("al volver a «Vender aquí» vuelven los clientes de la ubicación y se suelta el del destino", async () => {
+    await renderPOS(VENDEDOR)
+    await aPedido()
+    await elegirCliente("Ferretería La Gira")
+
+    fireEvent.click(screen.getByRole("button", { name: /Vender aquí/ }))
+
+    expect(campoDeCliente()).toHaveValue("")
+    buscar("")
+    expect(opciones()).toEqual(["Arnold"])
+  })
+
+  it("el vendedor no registra clientes en el pedido: se le dice a quién pedirlo; en «Vender aquí» sí", async () => {
+    await renderPOS(VENDEDOR)
+    await aPedido()
+
+    buscar("Cliente nuevo")
+    expect(screen.queryByRole("button", { name: /registrar cliente nuevo/i })).not.toBeInTheDocument()
+    expect(screen.getByText(/Pide a Camión 01 o al administrador que lo registre en su cartera/)).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole("button", { name: /Vender aquí/ }))
+    buscar("Cliente nuevo")
+    expect(screen.getByRole("button", { name: /registrar cliente nuevo/i })).toBeInTheDocument()
+  })
+
+  it("el administrador registra al cliente nuevo en la cartera del destino y queda elegido", async () => {
+    const { falso } = await renderPOS({ carteras: CARTERAS_0060 })
+
+    await aPedido()
+    buscar("Taller Nuevo")
+    fireEvent.click(screen.getByRole("button", { name: /registrar cliente nuevo/i }))
+    llenarAltaDeCliente({ rtn: "0801199955555" })
+    guardarCliente()
+
+    await waitFor(() => expect(campoDeCliente()).toHaveValue("Taller Nuevo"))
+    expect(falso.rpc).toHaveBeenCalledWith("crear_cliente", expect.objectContaining({ p_nombre: "Taller Nuevo", p_ubicacion: "camion-01" }))
+    // Sigue elegido después de recargar la cartera del destino, que ya lo incluye.
+    await esperar()
+    expect(campoDeCliente()).toHaveValue("Taller Nuevo")
+  })
+
+  it("si el RTN ya es de un cliente de la empresa, no lo duplica: lo agrega a la cartera del destino", async () => {
+    const crear = vi.fn(() => ({ data: null, error: { code: "X", message: "no debía crearse" } }))
+    const asociar = vi.fn(() => ({ data: null, error: null }))
+    await renderPOS({ carteras: CARTERAS_0060, clientes: [...CLIENTES, ARNOLD], rpcs: { crear_cliente: crear, asociar_cliente_a_ubicacion: asociar } })
+
+    await aPedido()
+    buscar("Arnold")
+    fireEvent.click(screen.getByRole("button", { name: /registrar cliente nuevo/i }))
+    llenarAltaDeCliente({ nombre: "Arnold", rtn: "0801-1999-00001" })
+    Swal.fire.mockResolvedValueOnce({ isConfirmed: true })
+    guardarCliente()
+
+    await waitFor(() => expect(asociar).toHaveBeenCalledWith({ p_cliente: "c-arnold", p_ubicacion: "camion-01" }, expect.anything()))
+    expect(crear).not.toHaveBeenCalled()
+  })
+
+  it("muestra el precio del destino y no el de esta ubicación", async () => {
+    const precios = vi.fn(() => ({ data: { p1: "150.00" }, error: null }))
+    const { llamadas } = await renderPOS({ ...VENDEDOR, rpcs: { precios_de_pedido: precios } })
+    await aPedido()
+
+    await elegirCliente("Celulares El Centro")
+    agregar("Martillo de uña")
+    elegirEfectivo()
+
+    await waitFor(() => expect(fila("Subtotal")).toHaveTextContent("150.00"))
+    expect(precios).toHaveBeenCalledWith({ p_cliente: "c-compartido", p_destino: "camion-01" }, expect.anything())
+
+    await confirmarEnvio()
+    // El precio del destino no viaja como negociado: lo vuelve a poner el servidor.
+    expect(llamadas[0].p_items).toEqual([{ producto_id: "p1", cantidad: 1 }])
+  })
+
+  it("si los precios del destino cambiaron, no envía: los actualiza y avisa", async () => {
+    let vuelta = 0
+    const precios = vi.fn(() => {
+      vuelta += 1
+
+      return { data: { p1: vuelta === 1 ? "150.00" : "140.00" }, error: null }
+    })
+    const { llamadas } = await renderPOS({ ...VENDEDOR, rpcs: { precios_de_pedido: precios } })
+    await aPedido()
+    await elegirCliente("Celulares El Centro")
+    agregar("Martillo de uña")
+    elegirEfectivo()
+    await waitFor(() => expect(fila("Subtotal")).toHaveTextContent("150.00"))
+
+    fireEvent.click(botonDeEnvio())
+
+    await waitFor(() => expect(Swal.fire).toHaveBeenCalledWith(expect.objectContaining({ title: "Los precios cambiaron" })))
+    expect(llamadas).toHaveLength(0)
+    await waitFor(() => expect(fila("Subtotal")).toHaveTextContent("140.00"))
+  })
+
+  it("si el servidor registró otro total, lo dice al confirmar el envío", async () => {
+    await renderPOS({ ...VENDEDOR, entregar: () => ({ data: { ...RESUMEN, total: 175 }, error: null }) })
+    await aPedido()
+    await elegirCliente("Ferretería La Gira")
+    agregar("Martillo de uña")
+    elegirEfectivo()
+
+    await confirmarEnvio()
+
+    await waitFor(() =>
+      expect(Swal.fire).toHaveBeenCalledWith(
+        expect.objectContaining({ icon: "warning", title: "Pedido PED-000001 enviado", text: expect.stringContaining("El servidor registró un total de") })
+      )
+    )
   })
 })
