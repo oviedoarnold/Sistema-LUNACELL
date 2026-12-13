@@ -191,6 +191,35 @@ export async function entregarPedido(pedido, clave) {
   return { ...aPedidoDeApp(data), repetido: Boolean(data.repetido) }
 }
 
+/*
+  El cliente de un pedido es de la cartera de la ubicación que factura (0059). La base
+  da la cartera activa de ese destino a quien puede enviarle pedidos (0060): solo nombre,
+  RTN y teléfono, con la forma de los clientes de la aplicación para el selector.
+*/
+export async function traerClientesParaPedido(destinoId) {
+  const filas = await llamar("clientes_para_pedido", { p_destino: destinoId }, "cargar los clientes de la ubicación que factura")
+
+  return (filas || []).map((fila) => ({
+    id: fila.id,
+    name: fila.nombre,
+    rtn: fila.rtn || "",
+    phone: fila.telefono || "",
+    address: "",
+    email: "",
+  }))
+}
+
+/* { productoId: precio } especiales del cliente que valen en el destino (0060). */
+export async function traerPreciosDePedido(clienteId, destinoId) {
+  const precios = await llamar(
+    "precios_de_pedido",
+    { p_cliente: clienteId, p_destino: destinoId },
+    "cargar los precios del cliente en la ubicación que factura"
+  )
+
+  return Object.fromEntries(Object.entries(precios || {}).map(([producto, precio]) => [producto, Number(precio)]))
+}
+
 export async function facturarPedido(pedidoId) {
   const data = await llamar("facturar_pedido", { p_pedido: pedidoId }, "facturar el pedido")
 

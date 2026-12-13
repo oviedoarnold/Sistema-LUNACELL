@@ -44,9 +44,11 @@ import ComprobanteProvisional from "../components/sinConexion/ComprobanteProvisi
 import EstadoSinConexion from "../components/sinConexion/EstadoSinConexion"
 import PrecioDeLinea from "../components/pos/PrecioDeLinea"
 import OpcionesDePedido from "../components/pos/OpcionesDePedido"
-import ClienteDelDestino from "../components/pos/ClienteDelDestino"
+import AvisoDeClientesDelDestino from "../components/pos/AvisoDeClientesDelDestino"
 import PagoParcialDelPedido from "../components/pos/PagoParcialDelPedido"
-import { entregarPedido } from "../lib/api/pedidos"
+import { entregarPedido, traerPreciosDePedido } from "../lib/api/pedidos"
+import { asociarClienteAUbicacion } from "../lib/api/carteras"
+import { useClientesDelDestino } from "../hooks/useClientesDelDestino"
 import { avisarCambioDePedidos } from "../hooks/useAvisosDePedidos"
 import { useBloqueoDeActualizacion } from "../hooks/useBloqueoDeActualizacion"
 import { esPrecioValido, necesitaMotivo, problemaDelPrecioNegociado } from "../utils/preciosNegociados"
@@ -147,7 +149,7 @@ function POS() {
     comprobante provisional; nunca se presenta como factura.
   */
   const sinConexion = useSinConexion()
-  const { user, hasPermission, permissions } = useAuth()
+  const { user, hasPermission, permissions, isAdmin } = useAuth()
   const puedeNegociar = hasPermission(permissions.POS)
   const sinServidor =
     Boolean(sinConexion) &&
@@ -259,6 +261,53 @@ function POS() {
   const { clients: clientesEnLinea = [], addClient } = useContext(ClientsContext)
   const clients = modoSinConexion ? clientesDeLaCopia : clientesEnLinea
 
+  /*
+    En «Enviar pedido» el cliente es de la cartera de la ubicación que factura (0059) y
+    el selector muestra esa cartera, la que da la base (0060): la misma para el
+    administrador y el vendedor. En «Vender aquí», la de siempre.
+  */
+  const clientesDelDestino = useClientesDelDestino(esPedido && !sinServidor ? destino?.id || "" : "")
+  const clientesDelSelector = esPedido ? clientesDelDestino.clientes : clients
+  const esClienteDelDestino = (cliente) => clientesDelDestino.clientes.some((c) => String(c.id) === String(cliente?.id))
+
+  /*
+    Registrar un cliente nuevo. En un pedido solo el administrador, y en la cartera del
+    destino: el vendedor no registra en una cartera ajena (ni, por error, en la suya). Si
+    el RTN ya es de un cliente de la empresa, no se duplica: se ofrece agregar ese cliente
+    a la cartera del destino.
+  */
+  const registrarCliente = async (cliente) => {
+    if (!esPedido) return addClient(cliente)
+
+    if (!isAdmin || !destino) throw new Error(`Pide a ${destino?.name || "la ubicación que factura"} o al administrador que registre al cliente.`)
+
+    const rtn = String(cliente.rtn || "").replace(/\D/g, "")
+    const existente = rtn ? clients.find((c) => String(c.rtn || "").replace(/\D/g, "") === rtn) : null
+
+    if (existente) {
+      const agregar = await Swal.fire({
+        icon: "question",
+        title: "Ese cliente ya existe",
+        text: `${existente.name} ya está registrado con ese RTN. ¿Agregarlo a la cartera de ${destino.name}?`,
+        showCancelButton: true,
+        confirmButtonText: "Agregar a la cartera",
+        cancelButtonText: "Volver",
+      })
+
+      if (!agregar.isConfirmed) throw new Error("No se registró: ese RTN ya es de un cliente de la empresa.")
+
+      await asociarClienteAUbicacion(existente.id, destino.id)
+      clientesDelDestino.recargar()
+
+      return existente
+    }
+
+    const creado = await addClient(cliente, { ubicacionId: destino.id })
+    clientesDelDestino.recargar()
+
+    return creado
+  }
+
   const location = useLocation()
   const navigate = useNavigate()
 
@@ -308,7 +357,7 @@ function POS() {
     cerrarAlta: cerrarModalDeCliente,
     guardarNuevo: saveNewClient,
   } = useClienteDelDocumento({
-    addClient,
+    addClient: registrarCliente,
     busquedaInicial: saleDraft?.clientName || "",
     clienteInicial:
       clients.find(
@@ -348,41 +397,28 @@ function POS() {
     sin tocar lo que se pidió. Quien decide al facturar es el servidor (0042).
   */
   /*
-    El cliente de un pedido identificado por RTN en la cartera del destino (0059), con
-    los precios especiales que devolvió el servidor. Vale solo para ese destino.
+    En un pedido el cliente tiene que ser de la cartera del destino: si al cambiar de
+    destino (o al volver a cargarla) ya no está, se suelta, y con él sus precios. Una
+    lista que todavía carga o que falló no suelta a nadie: el envío espera.
   */
-  const [clienteDelPedido, setClienteDelPedido] = useState(null)
-  const preciosConocidos =
-    esPedido && clienteDelPedido && clienteDelPedido.destinoId === destinoId
-      ? { clienteId: clienteDelPedido.clienteId, precios: clienteDelPedido.precios }
-      : null
+  const clienteFueraDelDestino = esPedido && Boolean(selectedClient?.id) && clientesDelDestino.listo && !esClienteDelDestino(selectedClient)
 
-  const olvidarClienteDelPedido = () => {
-    if (!clienteDelPedido) return
-
-    setClienteDelPedido(null)
-    handleClearClient()
-  }
-
-  const identificarClienteDelPedido = (cliente, precios) => {
-    setClienteDelPedido({
-      destinoId,
-      clienteId: cliente.id,
-      precios: Object.fromEntries(Object.entries(precios).map(([producto, precio]) => [producto, Number(precio)])),
-    })
-    handleSelectClient({ id: cliente.id, name: cliente.nombre, rtn: cliente.rtn || "", phone: "", address: "", email: "" })
-  }
+  useEffect(() => {
+    if (clienteFueraDelDestino) handleClearClient()
+  }, [clienteFueraDelDestino, handleClearClient])
 
   const {
     precios: preciosDelCliente,
     cargando: preciosCargando,
     fallo: preciosFallo,
+    recargar: recargarPrecios,
   } = usePreciosDeCliente({
     clienteId: selectedClient?.id || null,
     ubicacionId: user?.locationId || null,
+    // En un pedido factura el destino: valen sus precios, no los de aquí.
+    destinoId: esPedido ? destino?.id || null : null,
     sinConexion: modoSinConexion,
     copia: copiaLocal,
-    conocidos: preciosConocidos,
   })
 
   const catalogoDelCliente = useMemo(() => {
@@ -727,6 +763,7 @@ function POS() {
 
     if (!destino) problema = ["Ubicación requerida", "Elige la ubicación que va a facturar el pedido."]
     else if (!selectedClient) problema = ["Cliente requerido", "Un pedido para otra ubicación necesita un cliente registrado."]
+    else if (!esClienteDelDestino(selectedClient)) problema = ["Cliente de otra cartera", `Elige un cliente de la cartera de ${destino.name}.`]
     else if (prima === null) problema = ["Pago parcial no válido", "Escribe el monto del pago parcial con hasta dos decimales."]
     else if (pagoParcial && paymentType === "credito" && prima === 0) problema = ["Falta el pago parcial", "Escribe cuánto entrega el cliente, o desmarca «Hacer pago parcial»."]
     else if (prima >= totalACobrar) problema = ["Pago parcial no válido", "El pago parcial debe ser menor que el total. Si el cliente paga todo, envíalo al contado."]
@@ -993,7 +1030,44 @@ function POS() {
     clave es seguro: el servidor devuelve el pedido ya entregado sin descontar
     otra vez.
   */
+  /*
+    Antes de entregar se vuelven a pedir los precios del cliente en el destino. Si ya no
+    son los de la pantalla (los cambiaron mientras se armaba el pedido), no se envía: se
+    actualizan, se avisa y quien vende revisa. Los negociados se conservan.
+  */
+  const preciosSiguenIguales = async () => {
+    let vigentes
+
+    try {
+      vigentes = await traerPreciosDePedido(selectedClient.id, destino.id)
+    } catch (error) {
+      Swal.fire({ icon: "error", title: "No se pudieron revisar los precios", text: error?.message || "Vuelve a intentarlo." })
+
+      return false
+    }
+
+    const cambiados = cart.filter((linea) => {
+      const vale = vigentes[linea.id] ?? productoPorId(linea.id)?.price ?? linea.precioReferencia
+
+      return Number(vale) !== Number(linea.precioReferencia)
+    })
+
+    if (cambiados.length === 0) return true
+
+    recargarPrecios()
+    await Swal.fire({
+      icon: "warning",
+      title: "Los precios cambiaron",
+      text: `Los precios de ${selectedClient.name} en ${destino.name} cambiaron (${cambiados.map((l) => l.name).join(", ")}). Ya se actualizaron: revisa el pedido antes de enviarlo.`,
+    })
+
+    return false
+  }
+
   const enviarPedido = async () => {
+    if (!(await preciosSiguenIguales())) return null
+
+    const mostrado = totalACobrar
     const confirmacion = await Swal.fire({
       icon: "question",
       title: `¿Entregar y enviar a ${destino.name}?`,
@@ -1025,10 +1099,15 @@ function POS() {
         await existenciasDeMiUbicacion.recargar()
         void sinConexion?.actualizarCopia({ forzar: true })
 
+        // Quien decide el importe es el servidor: si no coincide con lo mostrado, se dice.
+        const distinto = enviado.total !== null && Math.abs(enviado.total - mostrado) >= 0.005
+
         Swal.fire({
-          icon: "success",
+          icon: distinto ? "warning" : "success",
           title: `Pedido ${enviado.numero} enviado`,
-          text: `Se descontó el inventario de ${enviado.origen}. ${enviado.destino} lo verá en su campanita y lo facturará.`,
+          text: `Se descontó el inventario de ${enviado.origen}. ${enviado.destino} lo verá en su campanita y lo facturará.${
+            distinto ? ` El servidor registró un total de ${formatMoney(enviado.total)}; la pantalla mostraba ${formatMoney(mostrado)}.` : ""
+          }`,
         })
 
         return enviado
@@ -1439,7 +1518,8 @@ function POS() {
                 <OpcionesDePedido
                   esPedido={esPedido}
                   onCambiar={(pedido) => {
-                    if (!pedido) olvidarClienteDelPedido()
+                    // Cada operación tiene su alcance de clientes: el elegido se queda solo si está en el nuevo.
+                    if (pedido ? !destino : selectedClient?.id && !clients.some((c) => String(c.id) === String(selectedClient.id))) handleClearClient()
                     setOperacion(pedido ? "pedido" : "venta")
                     setIsvElegido(null)
                     setPagoParcial(false)
@@ -1448,7 +1528,8 @@ function POS() {
                   destinos={destinos}
                   destinoId={destinoId}
                   onDestino={(id) => {
-                    if (clienteDelPedido?.destinoId !== id) olvidarClienteDelPedido()
+                    // Con otro destino, el cliente se revalida contra su cartera en cuanto llega.
+                    if (!id) handleClearClient()
                     setDestinoId(id)
                     setIsvElegido(null)
                   }}
@@ -1456,8 +1537,6 @@ function POS() {
                   nombreDeAqui={nombreDeAqui}
                 />
               )}
-
-              {esPedido && !sinServidor && <ClienteDelDestino destinoId={destinoId} onIdentificado={identificarClienteDelPedido} />}
 
               {/*
                 No es la etiqueta de un campo sino el nombre de un grupo de
@@ -1499,7 +1578,7 @@ function POS() {
               <div className="pos-cliente-rtn">
                 <div className="pos-campo">
                   <ClientAutocomplete
-                    clients={clients}
+                    clients={clientesDelSelector}
                     label={
                       paymentType === "credito"
                         ? "Cliente requerido para crédito"
@@ -1508,9 +1587,11 @@ function POS() {
                           : "Cliente"
                     }
                     placeholder={
-                      paymentType === "credito"
-                        ? "Busca el nombre del cliente..."
-                        : "Nombre o buscar cliente..."
+                      esPedido
+                        ? "Busca por nombre, RTN o teléfono..."
+                        : paymentType === "credito"
+                          ? "Busca el nombre del cliente..."
+                          : "Nombre o buscar cliente..."
                     }
                     value={clientSearch}
                     selectedClient={selectedClient}
@@ -1519,8 +1600,12 @@ function POS() {
                     onChange={handleClientSearchChange}
                     onSelect={handleSelectClient}
                     onClear={handleClearClient}
-                    onCreateNew={modoSinConexion ? undefined : openNewClientModal}
+                    onCreateNew={modoSinConexion || (esPedido && !(isAdmin && destino)) ? undefined : openNewClientModal}
                   />
+
+                  {esPedido && !sinServidor && (
+                    <AvisoDeClientesDelDestino destino={destino} clientes={clientesDelDestino} esAdmin={isAdmin} />
+                  )}
                 </div>
 
                 <div className="field pos-campo">
@@ -1791,7 +1876,7 @@ function POS() {
                 <button
                   type="button"
                   className="btn btn-primary btn-lg btn-block"
-                  disabled={cart.length === 0 || facturando || !existenciaLista || bloqueadoSinConexion || mediosSinCuadrar || (!esPedido && tipoPendiente) || preciosCargando || preciosFallo || precioPendiente || (esPedido && (!destino || sinServidor))}
+                  disabled={cart.length === 0 || facturando || !existenciaLista || bloqueadoSinConexion || mediosSinCuadrar || (!esPedido && tipoPendiente) || preciosCargando || preciosFallo || precioPendiente || (esPedido && (!destino || sinServidor || !clientesDelDestino.listo))}
                   onClick={generateSale}
                 >
                   {textoDelBotonDeVenta(facturando, modoSinConexion, esPedido)}
