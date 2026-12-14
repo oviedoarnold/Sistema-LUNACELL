@@ -173,6 +173,35 @@ table.tabla-compacta,
   box-shadow: none;
 }
 
+/* Un envío dentro de un pedido consolidado (0061): su PED, sus productos y su dinero. */
+.consolidado-envio + .consolidado-envio {
+  border-top: 1px solid var(--border);
+}
+
+.consolidado-envio.is-retirado {
+  opacity: 0.6;
+}
+
+.consolidado-envio-cabeza {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px var(--space-2);
+  padding: 10px var(--space-3);
+}
+
+.consolidado-envio-cabeza small {
+  color: var(--text-secondary);
+}
+
+.consolidado-envio-pie {
+  margin: 0;
+  padding: 10px var(--space-3);
+  font-size: 14px;
+  color: var(--text-secondary);
+  border-top: 1px solid var(--border);
+}
+
 /* La ruta de una ubicación a otra: «Lunacell Bodega → Ruta local». */
 .ruta-ubicaciones {
   display: inline-flex;
