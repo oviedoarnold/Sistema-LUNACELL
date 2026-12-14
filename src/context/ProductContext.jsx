@@ -19,6 +19,7 @@ import {
   actualizarEmpresa,
   configurarCargosPorMedio,
 } from "../lib/api/catalogos"
+import { crearProductoConCodigo } from "../lib/api/codigosDeProducto"
 
 function ProductProvider({ children }) {
   const { user } = useAuth()
@@ -82,10 +83,16 @@ function ProductProvider({ children }) {
   /*
     La imagen se sube después de crear el producto porque su ruta lleva el
     id, y ese id lo asigna la base.
+
+    Con código automático (0062) el alta va por crear_producto_con_codigo():
+    código, producto y existencia inicial en una sola transacción, y un
+    reintento con la misma clave devuelve el mismo producto.
   */
   const agregarProducto = useCallback(
-    async (producto, imagen, { ubicacionId } = {}) => {
-      const id = await crearProducto(producto, empresaId, { ubicacionId })
+    async (producto, imagen, { ubicacionId, codigoAutomatico = null } = {}) => {
+      const id = codigoAutomatico
+        ? (await crearProductoConCodigo(producto, { ...codigoAutomatico, ubicacionId })).id
+        : await crearProducto(producto, empresaId, { ubicacionId })
 
       if (imagen) {
         const url = await subirImagenDeProducto(imagen, id, empresaId)

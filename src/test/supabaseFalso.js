@@ -1147,6 +1147,116 @@ export function crearSupabaseFalso({
   }
 
   /*
+    Códigos SKU (0062): lo que la pantalla necesita ver. El catálogo sale de las tablas
+    categorias_producto y marcas_producto de la prueba; la sugerencia no consume; el
+    alta rechaza con SK004 un código que ya no es el siguiente y repite el producto con
+    la misma clave. Candados, permisos y el registro permanente se prueban contra el
+    motor real en pruebas-sql.
+  */
+  const siguienteDeCategoria = (c) => (c.ultimo_numero ?? c.bloque * 10000) + 1
+  const altasConCodigo = new Map()
+
+  const rechazoDeCodigo = (code, message, details = null) => ({ data: null, error: { code, message, details } })
+
+  const categoriaYMarca = ({ p_categoria, p_marca }) => {
+    const categoria = (datos.categorias_producto || []).find((c) => c.id === p_categoria)
+    const marca = (datos.marcas_producto || []).find((m) => m.id === p_marca)
+
+    if (!categoria || !marca) return { error: rechazoDeCodigo("SK002", "Elige una categoría y una marca del catálogo") }
+    if (!categoria.activa || !marca.activa) return { error: rechazoDeCodigo("SK003", "La categoría o la marca está desactivada") }
+    if (siguienteDeCategoria(categoria) > categoria.bloque * 10000 + 9999) {
+      return { error: rechazoDeCodigo("SK005", `La categoría «${categoria.nombre}» agotó su rango`) }
+    }
+
+    return { categoria, marca, codigo: `LC-${categoria.prefijo}-${marca.abreviatura}-${siguienteDeCategoria(categoria)}` }
+  }
+
+  const guardarEnCatalogo = (tabla, a, fila) => {
+    const filas = datos[tabla] || []
+    const id = a.p_id || siguienteId()
+
+    datos[tabla] = a.p_id ? filas.map((f) => (f.id === id ? { ...f, ...fila } : f)) : [...filas, { id, ...fila }]
+
+    return { data: { id }, error: null }
+  }
+
+  const codigosDeProducto = {
+    catalogo_de_codigos: () => {
+      const categorias = datos.categorias_producto || []
+
+      return {
+        data: {
+          categorias: categorias.map((c) => ({
+            id: c.id, nombre: c.nombre, prefijo: c.prefijo, bloque: c.bloque, activa: c.activa,
+            rango_desde: c.bloque * 10000 + 1, rango_hasta: c.bloque * 10000 + 9999,
+            siguiente: siguienteDeCategoria(c), libres: c.bloque * 10000 + 10000 - siguienteDeCategoria(c),
+            asignados: c.ultimo_numero ? c.ultimo_numero - c.bloque * 10000 : 0,
+          })),
+          marcas: (datos.marcas_producto || []).map((m) => ({ id: m.id, nombre: m.nombre, abreviatura: m.abreviatura, activa: m.activa, usada: Boolean(m.usada) })),
+          bloques_libres: Array.from({ length: 99 }, (_, i) => i + 1).filter((b) => !categorias.some((c) => c.bloque === b)),
+        },
+        error: null,
+      }
+    },
+
+    sugerir_codigo_de_producto: (a) => {
+      const { error, categoria, marca, codigo } = categoriaYMarca(a)
+
+      return error || { data: { codigo, categoria: categoria.nombre, marca: marca.nombre, libres: 9999 }, error: null }
+    },
+
+    crear_producto_con_codigo: (a) => {
+      const previa = altasConCodigo.get(a.p_clave)
+
+      if (previa) return { data: { ...previa, repetido: true }, error: null }
+
+      const { error, categoria, marca, codigo } = categoriaYMarca(a)
+
+      if (error) return error
+      if (a.p_codigo !== codigo) {
+        return rechazoDeCodigo("SK004", `El código ${a.p_codigo} ya no está disponible. El siguiente disponible es ${codigo}.`, codigo)
+      }
+
+      const id = siguienteId()
+
+      datos.productos = [
+        ...(datos.productos || []),
+        {
+          id, ...valoresPorOmision("productos"), empresa_id: (datos.empresas || [])[0]?.id ?? null, codigo, nombre: a.p_nombre,
+          categoria: categoria.nombre, precio: a.p_precio, costo: a.p_costo ?? 0, stock_minimo: a.p_stock_minimo,
+          proveedor_id: a.p_proveedor, marca_id: marca.id, activo: true, imagen_url: null,
+        },
+      ]
+      datos.categorias_producto = datos.categorias_producto.map((c) => (c === categoria ? { ...c, ultimo_numero: siguienteDeCategoria(c) } : c))
+
+      if (a.p_existencia > 0) {
+        moverInventario({ p_producto_id: id, p_ubicacion_id: a.p_ubicacion, p_tipo: "entrada", p_cantidad: a.p_existencia, p_motivo: "Existencia inicial" })
+      }
+
+      const alta = { producto_id: id, codigo, numero: siguienteDeCategoria(categoria) }
+
+      altasConCodigo.set(a.p_clave, alta)
+
+      return { data: { ...alta, repetido: false }, error: null }
+    },
+
+    guardar_categoria_de_producto: (a) =>
+      guardarEnCatalogo("categorias_producto", a, {
+        nombre: a.p_nombre, prefijo: String(a.p_prefijo).toUpperCase(), activa: a.p_activa !== false,
+        bloque: a.p_bloque ?? Array.from({ length: 99 }, (_, i) => i + 1).find((b) => !(datos.categorias_producto || []).some((c) => c.bloque === b)),
+      }),
+
+    guardar_marca_de_producto: (a) =>
+      guardarEnCatalogo("marcas_producto", a, { nombre: a.p_nombre, abreviatura: String(a.p_abreviatura).toUpperCase(), activa: a.p_activa !== false }),
+
+    eliminar_categoria_de_producto: ({ p_id }) => {
+      datos.categorias_producto = (datos.categorias_producto || []).filter((c) => c.id !== p_id)
+
+      return { data: null, error: null }
+    },
+  }
+
+  /*
     Entradas y ajustes por ubicación, como registrar_movimiento_ubicacion():
     mueve la celda y escribe el movimiento con su ubicación, y rechaza con
     LI003 lo que dejaría la celda en negativo.
@@ -1744,6 +1854,12 @@ export function crearSupabaseFalso({
         const hacer = nombre === "confirmar_recepcion_traslado" ? confirmarRecepcionTraslado : reportarIncidenciaTraslado
 
         return Promise.resolve(falla ? { data: null, error: falla } : hacer(argumentos))
+      }
+
+      if (codigosDeProducto[nombre]) {
+        const falla = fallaDe(nombre, "rpc")
+
+        return Promise.resolve(falla ? { data: null, error: falla } : codigosDeProducto[nombre](argumentos))
       }
 
       if (nombre === "registrar_movimiento_ubicacion") {
