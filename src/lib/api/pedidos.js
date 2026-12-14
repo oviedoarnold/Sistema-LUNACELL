@@ -32,6 +32,15 @@ const MOTIVOS = {
   LM002: "medios-no-cuadran",
   LM007: "porcentaje-cambiado",
   LN001: "precio-negociado-invalido",
+  PC001: "datos-invalidos",
+  PC002: "no-facturable",
+  PC003: "consolidado-incompatible",
+  PC004: "estado-no-permite",
+  PC005: "clave-reusada",
+  PC006: "envio-por-resolver",
+  PC007: "vencimiento-invalido",
+  PC008: "consolidado-cambio",
+  PC009: "actualizar-aplicacion",
   42501: "sin-permiso",
 }
 
@@ -101,6 +110,10 @@ export const aPedidoDeApp = (fila) => ({
   // En la campanita, el rechazo que espera decisión.
   motivo: fila.motivo || "",
   rechazadoEn: fila.rechazado_en || null,
+  // 0061: el pedido consolidado del envío y si sigue en él.
+  consolidadoId: fila.consolidado_id || null,
+  consolidado: fila.consolidado || null,
+  enConsolidado: Boolean(fila.en_consolidado),
 })
 
 const aDetalleDeApp = (fila) => ({
@@ -115,7 +128,8 @@ const aDetalleDeApp = (fila) => ({
   nota: fila.nota || "",
   facturadoPor: fila.facturado_por || "",
   destinoEmiteFiscal: Boolean(fila.destino_emite_fiscal),
-  puedeFacturar: Boolean(fila.puede_facturar),
+  // Un envío consolidado se factura con su consolidado, nunca solo.
+  puedeFacturar: Boolean(fila.puede_facturar) && !fila.en_consolidado,
   puedeRechazar: Boolean(fila.puede_rechazar),
   puedeResolver: Boolean(fila.puede_resolver),
   puedeFacturarEnOrigen: Boolean(fila.puede_facturar_en_origen),
@@ -163,11 +177,15 @@ const aDetalleDeApp = (fila) => ({
 /*
   Entrega en la ubicación del usuario y envía el pedido. `cobros`: al contado,
   los medios del total; a crédito, el pago parcial («prima» en la base) o nada.
+  Con `consolidadoId` o `pedidoBaseId` (0061), el envío se agrega en la misma
+  operación a ese pedido consolidado, o junta un consolidado con ese pedido.
 */
 export async function entregarPedido(pedido, clave) {
+  const agregar = pedido.consolidadoId || pedido.pedidoBaseId
   const data = await llamar(
-    "entregar_pedido",
+    agregar ? "entregar_envio" : "entregar_pedido",
     {
+      ...(agregar ? { p_consolidado: pedido.consolidadoId || null, p_pedido_base: pedido.pedidoBaseId || null } : {}),
       p_destino: pedido.destinoId,
       p_cliente_id: pedido.clienteId,
       p_items: pedido.items.map((item) => ({
@@ -410,5 +428,140 @@ export const ESTADOS_DE_PEDIDO = {
   pendiente: "Pendiente de facturar",
   facturado: "Facturado",
   por_resolver: "Por resolver",
+  cancelado: "Cancelado",
+}
+
+/*
+  Pedidos consolidados (0061): varios envíos del mismo cliente y destino, una factura.
+  Lo que ve cada quien lo decide la base (D3): un origen recibe solo número, fecha,
+  cantidad de envíos y orígenes de lo ajeno.
+*/
+export async function traerPedidosAbiertos(destinoId, clienteId) {
+  const data = await llamar("consolidados_abiertos", { p_destino: destinoId, p_cliente: clienteId }, "cargar los pedidos abiertos del cliente")
+
+  return {
+    consolidados: (data?.consolidados || []).map((c) => ({
+      tipo: "consolidado",
+      id: c.consolidado_id,
+      numero: c.numero,
+      fecha: c.creado_en,
+      envios: Number(c.envios || 0),
+      origenes: c.origenes || [],
+      conIsv: Boolean(c.con_isv),
+    })),
+    pedidos: (data?.pedidos || []).map((p) => ({
+      tipo: "pedido",
+      id: p.pedido_id,
+      numero: p.numero,
+      fecha: p.entregado_en,
+      envios: 1,
+      origenes: [p.origen],
+      conIsv: Boolean(p.con_isv),
+    })),
+  }
+}
+
+const aConsolidadoDeApp = (fila) => ({
+  id: fila.consolidado_id,
+  numero: fila.numero,
+  estado: fila.estado,
+  creadoEn: fila.creado_en,
+  creadoPor: fila.creado_por || "",
+  envios: Number(fila.envios || 0),
+  origenes: fila.origenes || [],
+  completo: Boolean(fila.completo),
+  cliente: fila.nombre_cliente || "",
+  destinoId: fila.destino_id || null,
+  destino: fila.destino || "",
+  total: numero(fila.total),
+  cobrado: numero(fila.cobrado),
+  saldo: numero(fila.saldo),
+  formaPago: fila.forma_pago || null,
+  bloqueado: Boolean(fila.bloqueado),
+  numeroFactura: fila.numero_factura || null,
+})
+
+const aDetalleDeConsolidadoDeApp = (fila) => ({
+  ...aConsolidadoDeApp(fila),
+  facturadoEn: fila.facturado_en || null,
+  facturadoPor: fila.facturado_por || "",
+  cerradoEn: fila.cerrado_en || null,
+  canceladoEn: fila.cancelado_en || null,
+  ventaId: fila.venta_id || null,
+  estadoFactura: fila.estado_factura || null,
+  cuentas: fila.cuentas
+    ? {
+        envios: Number(fila.cuentas.envios || 0),
+        subtotal: numero(fila.cuentas.subtotal),
+        isv: numero(fila.cuentas.isv),
+        total: numero(fila.cuentas.total),
+        cobrado: numero(fila.cuentas.cobrado),
+        saldo: numero(fila.cuentas.saldo),
+        cargo: numero(fila.cuentas.cargo),
+        formaPago: fila.cuentas.forma_pago,
+        vencimientoSugerido: fila.cuentas.vencimiento_sugerido || null,
+        bloqueos: (fila.cuentas.bloqueos || []).map((b) => ({ id: b.pedido_id, numero: b.numero, estado: b.estado })),
+      }
+    : null,
+  saldoFactura: fila.dinero ? numero(fila.dinero.saldo) : null,
+  puedeCerrar: Boolean(fila.puede_cerrar),
+  puedeFacturar: Boolean(fila.puede_facturar),
+  puedeCancelar: Boolean(fila.puede_cancelar),
+  lista: (fila.lista || []).map((e) => ({
+    ...aPedidoDeApp(e),
+    activo: Boolean(e.activo),
+    motivoRetiro: e.motivo_retiro || null,
+    agregadoEn: e.agregado_en,
+    agregadoPor: e.agregado_por || "",
+    fechaVencimiento: e.fecha_vencimiento || null,
+    productos: (e.productos || []).map((p) => ({
+      id: p.producto_id,
+      codigo: p.codigo || "",
+      nombre: p.nombre,
+      cantidad: Number(p.cantidad),
+      precio: numero(p.precio),
+      subtotal: numero(p.subtotal),
+    })),
+  })),
+})
+
+export async function traerBandejaDeConsolidados(estado = "abierto") {
+  const data = await llamar("bandeja_de_consolidados", { p_estado: estado }, "cargar los pedidos consolidados")
+
+  return (data || []).map(aConsolidadoDeApp)
+}
+
+export async function traerDetalleDeConsolidado(consolidadoId) {
+  return aDetalleDeConsolidadoDeApp(await llamar("detalle_de_consolidado", { p_consolidado: consolidadoId }, "cargar el pedido consolidado"))
+}
+
+export async function cerrarConsolidado(consolidadoId) {
+  return aDetalleDeConsolidadoDeApp(await llamar("cerrar_consolidado", { p_consolidado: consolidadoId }, "cerrar el pedido consolidado"))
+}
+
+export async function facturarConsolidado(consolidadoId, fechaVencimiento = null) {
+  const data = await llamar(
+    "facturar_consolidado",
+    { p_consolidado: consolidadoId, p_fecha_vencimiento: fechaVencimiento || null },
+    "facturar el pedido consolidado"
+  )
+
+  return { ...aDetalleDeConsolidadoDeApp(data), yaFacturado: Boolean(data.ya_facturado) }
+}
+
+export async function cancelarConsolidado(consolidadoId, motivo, clave) {
+  return aDetalleDeConsolidadoDeApp(
+    await llamar(
+      "cancelar_consolidado",
+      { p_consolidado: consolidadoId, p_motivo: motivo, p_envios: [], p_clave_idempotencia: clave },
+      "cancelar el pedido consolidado"
+    )
+  )
+}
+
+export const ESTADOS_DE_CONSOLIDADO = {
+  abierto: "Abierto",
+  cerrado: "Cerrado",
+  facturado: "Facturado",
   cancelado: "Cancelado",
 }

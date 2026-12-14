@@ -74,7 +74,7 @@ export function razonParaNoAnular(venta, { esAdmin }, ahora = new Date()) {
   if ((venta.devoluciones || []).length > 0) return MENSAJE_CON_DEVOLUCIONES
 
   // La factura de un pedido (0051) admite la prima cobrada en el pedido: los abonos posteriores los revisa la base (AV005).
-  if (!venta.pedidoId && getSalePayments(venta).length > 0) {
+  if (!venta.pedidoId && !venta.consolidadoId && getSalePayments(venta).length > 0) {
     return MENSAJE_CON_ABONOS
   }
 

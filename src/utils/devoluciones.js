@@ -21,6 +21,8 @@ export const CONDICIONES = [
 const IMPORTE = /^\d+(\.\d{1,2})?$/
 const CANTIDAD = /^\d+$/
 
+const claveDelRenglon = (p) => (p.pedido_id ? `${p.producto_id}|${p.pedido_id}` : p.producto_id)
+
 const centavos = (valor) => Math.round(Number(valor || 0) * 100)
 const aDinero = (cuantos) => cuantos / 100
 
@@ -32,9 +34,12 @@ export function aDevolucionDeApp(datos) {
     puedeRegistrar: Boolean(datos?.puede_registrar),
     bloqueo: datos?.bloqueo || "",
     puedeReembolsarElectronico: Boolean(datos?.puede_reembolsar_electronico),
+    // En una factura consolidada (0061) cada renglón es un producto de un envío: se devuelve de ese renglón, a su precio.
     productos: (datos?.productos || []).map((p) => ({
-      id: p.producto_id,
-      nombre: p.nombre,
+      id: claveDelRenglon(p),
+      productoId: p.producto_id,
+      pedidoId: p.pedido_id || null,
+      nombre: p.pedido_id ? `${p.nombre} · ${p.pedido} (${p.origen})` : p.nombre,
       vendido: Number(p.vendido),
       devuelto: Number(p.devuelto),
       disponible: Number(p.disponible),
@@ -74,15 +79,17 @@ export const formularioInicial = (info) => ({
   que quedaba, se devuelve también el cargo y el valor cierra el total.
 */
 export function cifrasDeLaDevolucion(info, venta, lineas) {
-  const subtotalDe = (id) =>
-    (venta.items || []).filter((item) => item.productId === id).reduce((n, item) => n + Number(item.subtotal || 0), 0)
+  const subtotalDe = (l) =>
+    (venta.items || [])
+      .filter((item) => item.productId === l.producto_id && (!l.pedido_id || item.pedidoId === l.pedido_id))
+      .reduce((n, item) => n + Number(item.subtotal || 0), 0)
   const proporcion = Number(venta.subtotal) > 0 ? Number(venta.total) / Number(venta.subtotal) : 1
-  const elegido = Object.fromEntries(lineas.map((l) => [l.producto_id, l.cantidad]))
+  const elegido = Object.fromEntries(lineas.map((l) => [claveDelRenglon(l), l.cantidad]))
 
   let valor = lineas.reduce((n, l) => {
-    const producto = info.productos.find((p) => p.id === l.producto_id)
+    const producto = info.productos.find((p) => p.id === claveDelRenglon(l))
 
-    return n + Math.round((subtotalDe(l.producto_id) * l.cantidad * proporcion * 100) / producto.vendido)
+    return n + Math.round((subtotalDe(l) * l.cantidad * proporcion * 100) / producto.vendido)
   }, 0)
 
   const esLaUltima = info.productos.every((p) => (elegido[p.id] || 0) >= p.disponible)
@@ -121,7 +128,9 @@ export function leerDevolucion(info, venta, f) {
       return { problema: `La cantidad de «${p.nombre}» debe ser un número entero entre 0 y ${p.disponible}.` }
     }
 
-    if (Number(texto) > 0) lineas.push({ producto_id: p.id, cantidad: Number(texto), condicion: f.condiciones[p.id] })
+    if (Number(texto) > 0) {
+      lineas.push({ producto_id: p.productoId || p.id, ...(p.pedidoId ? { pedido_id: p.pedidoId } : {}), cantidad: Number(texto), condicion: f.condiciones[p.id] })
+    }
   }
 
   if (lineas.length === 0) return { problema: "Indica al menos un producto devuelto." }

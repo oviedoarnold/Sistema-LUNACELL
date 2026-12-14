@@ -9,6 +9,7 @@ import InvoiceTemplate from "../components/InvoiceTemplate"
 import DocumentPreviewModal from "../components/documents/DocumentPreviewModal"
 import DetalleDePedido from "../components/pedidos/DetalleDePedido"
 import FormularioDeCancelacion from "../components/pedidos/FormularioDeCancelacion"
+import PedidosConsolidados from "../components/pedidos/PedidosConsolidados"
 import { SalesContext } from "../context/contexts"
 import { useAuth } from "../hooks/useAuth"
 import { avisarCambioDePedidos } from "../hooks/useAvisosDePedidos"
@@ -30,7 +31,7 @@ import {
 import { fechaYHora, formatMoney } from "../utils/format"
 import { claseDelPedido } from "../utils/coloresDeEstado"
 import { claveDeIdempotencia } from "../utils/ids"
-import { CERRAR_SIN_REINTENTAR, textoSinRespuesta } from "../utils/sinRespuesta"
+import { conReintento } from "../utils/conReintento"
 import "../styles/pedidos.css"
 
 /*
@@ -45,6 +46,8 @@ import "../styles/pedidos.css"
 const VISTAS = [
   { id: "recibidos", etiqueta: "Recibidos" },
   { id: "enviados", etiqueta: "Enviados" },
+  // 0061: varios envíos del mismo cliente con una sola factura del destino.
+  { id: "consolidados", etiqueta: "Consolidados" },
 ]
 
 const FILTROS = [
@@ -71,31 +74,6 @@ function textoDeLaConfirmacion(pedido, dondeFactura = pedido.destino) {
 // Facturar en origen: lo mismo, y que no queda nada por liquidar con quien lo rechazó.
 const textoDeFacturarEnOrigen = (pedido) =>
   `${textoDeLaConfirmacion(pedido, pedido.origen)} ${pedido.origen} cobró y factura: no queda nada que liquidar con ${pedido.destino}.`
-
-/*
-  Sin respuesta del servidor, la operación pudo hacerse o no. Se ofrece
-  reintentar con la misma clave, que nunca la repite. null si se desiste.
-*/
-async function conReintento(llamada, queSePudoHacer) {
-  for (;;) {
-    try {
-      return await llamada()
-    } catch (problema) {
-      if (problema.motivo !== "sin-respuesta") throw problema
-
-      const otraVez = await Swal.fire({
-        icon: "warning",
-        title: "No hubo respuesta del servidor",
-        text: textoSinRespuesta(`${queSePudoHacer} Reintentar es seguro: el servidor no lo hace dos veces.`),
-        showCancelButton: true,
-        confirmButtonText: "Reintentar",
-        cancelButtonText: CERRAR_SIN_REINTENTAR,
-      })
-
-      if (!otraVez.isConfirmed) return null
-    }
-  }
-}
 
 function etiquetaDeLaRuta(pedido) {
   if (pedido.origenId === pedido.destinoId) return `Facturado en ${pedido.origen}`
@@ -136,6 +114,8 @@ function Pedidos() {
   useEffect(() => {
     let vigente = true
 
+    if (vista === "consolidados") return undefined
+
     traerBandeja({ vista, estado }).then(
       (pedidos) => vigente && setLista({ clave: claveLista, pedidos, error: "" }),
       (problema) => vigente && setLista({ clave: claveLista, pedidos: [], error: problema.message })
@@ -146,8 +126,9 @@ function Pedidos() {
     }
   }, [claveLista, vista, estado])
 
-  const cargando = lista.clave !== claveLista
-  const pedidos = lista.pedidos
+  const consolidados = vista === "consolidados"
+  const cargando = !consolidados && lista.clave !== claveLista
+  const pedidos = consolidados ? [] : lista.pedidos
   const error = cargando ? "" : lista.error
 
   /*
@@ -440,22 +421,26 @@ function Pedidos() {
           ))}
         </div>
 
-        <label className="pedidos-filtro">
-          <span>Estado</span>
-          <select className="filter-select" value={estado} onChange={(evento) => setEstado(evento.target.value)}>
-            {FILTROS.map((f) => (
-              <option key={f.id} value={f.id}>
-                {f.etiqueta}
-              </option>
-            ))}
-          </select>
-        </label>
+        {!consolidados && (
+          <label className="pedidos-filtro">
+            <span>Estado</span>
+            <select className="filter-select" value={estado} onChange={(evento) => setEstado(evento.target.value)}>
+              {FILTROS.map((f) => (
+                <option key={f.id} value={f.id}>
+                  {f.etiqueta}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
       </div>
+
+      {consolidados && <PedidosConsolidados sinConexion={sinConexion} alFacturar={refrescarVentas} />}
 
       {cargando && <p className="crud-cargando" role="status">Cargando pedidos…</p>}
       {error && <p className="alert-banner" role="alert">{error}</p>}
 
-      {!cargando && !error && pedidos.length === 0 && (
+      {!consolidados && !cargando && !error && pedidos.length === 0 && (
         <EmptyState
           Icono={FaInbox}
           titulo="No hay pedidos con este filtro"
@@ -499,6 +484,7 @@ function Pedidos() {
                       <span className="pedidos-tarjeta-suave">
                         {etiquetaDeLaRuta(pedido)} · {pedido.formaPago === "credito" ? "Crédito" : "Contado"}
                         {pedido.numeroFactura ? ` · ${pedido.numeroFactura}` : ""}
+                        {pedido.enConsolidado ? ` · en ${pedido.consolidado}` : ""}
                       </span>
                     </span>
                     <span className="pedidos-col pedidos-col-fecha pedidos-tarjeta-suave">{fechaYHora(pedido.entregadoEn)}</span>

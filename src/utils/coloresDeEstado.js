@@ -18,3 +18,13 @@ export const CLASE_DEL_PEDIDO = {
 }
 
 export const claseDelPedido = (estado) => CLASE_DEL_PEDIDO[estado] || "badge badge-neutral"
+
+// El pedido consolidado (0061): abierto recibe envíos; cerrado espera su factura.
+export const CLASE_DEL_CONSOLIDADO = {
+  abierto: "badge badge-credit",
+  cerrado: "badge badge-low",
+  facturado: "badge badge-paid",
+  cancelado: "badge badge-out",
+}
+
+export const claseDelConsolidado = (estado) => CLASE_DEL_CONSOLIDADO[estado] || "badge badge-neutral"

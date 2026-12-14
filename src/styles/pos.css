@@ -450,6 +450,35 @@
   color: var(--danger);
 }
 
+/* «Agregar a un pedido existente» (0061): la lista de pedidos abiertos del cliente. */
+.pos .pos-pedidos-abiertos {
+  list-style: none;
+  margin: var(--space-1) 0 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+
+.pos .pos-pedido-abierto {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm, 8px);
+  font-size: 13px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.pos .pos-pedido-abierto.is-elegido {
+  border-color: var(--primary);
+}
+
+.pos .pos-pedido-abierto input:disabled + span {
+  color: var(--text-muted);
+}
+
 /* ── RESUMEN ─────────────────────────────────────────────── */
 
 .pos .totals {
