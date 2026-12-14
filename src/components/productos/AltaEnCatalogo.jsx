@@ -147,7 +147,7 @@ export default function AltaEnCatalogo({ tipo, id, catalogo, nombreInicial = "",
   const alPulsarTecla = (evento) => {
     if (evento.key === "Enter") {
       evento.preventDefault()
-      crear()
+      void crear()
     } else if (evento.key === "Escape") {
       evento.stopPropagation()
       onCerrar()
