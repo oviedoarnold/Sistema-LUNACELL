@@ -876,3 +876,494 @@ end $$;
 revoke execute on function public.incorporar_pedido_a_consolidado(uuid, uuid, uuid, text) from public, anon;
 grant execute on function public.incorporar_pedido_a_consolidado(uuid, uuid, uuid, text) to authenticated;
 
+-- ─────────────────────────────────────────────────────────
+-- LO QUE SE VE DE UN CONSOLIDADO
+-- ─────────────────────────────────────────────────────────
+/*
+  Los importes de los envíos activos y lo que saldría al facturar: forma de pago, total,
+  cobrado, saldo, vencimiento sugerido y lo que bloquea la facturación.
+*/
+create or replace function public.cuentas_de_consolidado(p_consolidado uuid)
+returns jsonb
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select jsonb_build_object(
+    'envios', count(*),
+    'subtotal', coalesce(sum(p.subtotal), 0),
+    'isv', coalesce(sum(p.isv), 0),
+    'total', coalesce(sum(p.total), 0),
+    'cobrado', coalesce(sum(p.cobrado), 0),
+    'saldo', coalesce(sum(p.total - p.cobrado), 0),
+    'cargo', coalesce(sum(p.cargo_por_medio), 0),
+    'forma_pago', case when bool_or(p.forma_pago = 'credito') then 'credito' else 'contado' end,
+    'vencimiento_sugerido', min(p.fecha_vencimiento) filter (where p.forma_pago = 'credito'),
+    'tasas_isv', coalesce(jsonb_agg(distinct p.tasa_isv) filter (where p.id is not null), '[]'::jsonb),
+    'bloqueos', coalesce(jsonb_agg(jsonb_build_object('pedido_id', p.id, 'numero', p.numero, 'estado', p.estado))
+                          filter (where p.estado <> 'pendiente' and p.estado <> 'facturado'), '[]'::jsonb),
+    'origenes', coalesce(jsonb_agg(distinct o.nombre) filter (where o.id is not null), '[]'::jsonb)
+  )
+    from public.envios_de_consolidado e
+    join public.pedidos_ubicacion p on p.id = e.pedido_id
+    join public.ubicaciones o on o.id = p.origen_id
+   where e.consolidado_id = p_consolidado and e.activo
+$$;
+
+revoke execute on function public.cuentas_de_consolidado(uuid) from public, anon, authenticated;
+
+/*
+  D3. El destino, el administrador y el contador con historial ven todo: cabecera,
+  cuentas, cada envío con sus productos e importes, la historia y la factura. Un origen
+  que tiene envíos en él ve la cabecera (número, estado, fecha, cantidad de envíos,
+  orígenes) y solo sus propios envíos.
+*/
+create or replace function public.detalle_de_consolidado(p_consolidado uuid)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  v_c        public.pedidos_consolidados;
+  v_completo boolean;
+  v_aqui     uuid := public.ubicacion_del_usuario();
+  v_cuentas  jsonb;
+  v_puede    boolean;
+begin
+  select c.* into v_c from public.pedidos_consolidados c where c.id = p_consolidado and c.empresa_id = public.empresa_del_usuario();
+
+  v_completo := v_c.id is not null and public.consolidado_visible(v_c.empresa_id, v_c.destino_id);
+
+  if v_c.id is null or not (v_completo or exists (
+    select 1 from public.envios_de_consolidado e join public.pedidos_ubicacion p on p.id = e.pedido_id
+     where e.consolidado_id = v_c.id and p.origen_id = v_aqui
+  )) then
+    raise exception 'El pedido consolidado no existe en tu empresa' using errcode = 'PC002';
+  end if;
+
+  v_cuentas := public.cuentas_de_consolidado(v_c.id);
+  v_puede := not coalesce(public.usuario_es_contador(), false) and public.usuario_tiene_permiso('pos')
+             and (coalesce(public.usuario_es_admin(), false) or v_aqui = v_c.destino_id);
+
+  return jsonb_build_object(
+    'consolidado_id', v_c.id,
+    'numero', v_c.numero,
+    'estado', v_c.estado,
+    'creado_en', v_c.creado_en,
+    'creado_por', v_c.creado_por_nombre,
+    'envios', (v_cuentas->>'envios')::int,
+    'origenes', v_cuentas->'origenes',
+    'completo', v_completo,
+    'lista', coalesce((
+      select jsonb_agg(
+               public.resumen_de_pedido(p.id)
+               || jsonb_build_object('activo', e.activo, 'motivo_retiro', e.motivo_retiro, 'agregado_en', e.agregado_en,
+                                     'agregado_por', e.agregado_por_nombre, 'retirado_en', e.retirado_en,
+                                     'tasa_cargo', p.tasa_cargo, 'fecha_vencimiento', p.fecha_vencimiento,
+                                     'productos', (select jsonb_agg(jsonb_build_object(
+                                                            'producto_id', d.producto_id, 'nombre', d.nombre, 'codigo', d.codigo,
+                                                            'cantidad', d.cantidad, 'precio', d.precio, 'subtotal', d.subtotal)
+                                                          order by d.nombre)
+                                                     from public.pedido_detalle d where d.pedido_id = p.id))
+               order by e.activo desc, o.nombre, p.correlativo)
+        from public.envios_de_consolidado e
+        join public.pedidos_ubicacion p on p.id = e.pedido_id
+        join public.ubicaciones o on o.id = p.origen_id
+       where e.consolidado_id = v_c.id and (v_completo or p.origen_id = v_aqui)
+    ), '[]'::jsonb)
+  ) || case when not v_completo then '{}'::jsonb else jsonb_build_object(
+    'cliente_id', v_c.cliente_id,
+    'nombre_cliente', (select c.nombre from public.clientes c where c.id = v_c.cliente_id),
+    'destino_id', v_c.destino_id,
+    'destino', (select u.nombre from public.ubicaciones u where u.id = v_c.destino_id),
+    'cerrado_en', v_c.cerrado_en,
+    'facturado_en', v_c.facturado_en,
+    'facturado_por', v_c.facturado_por_nombre,
+    'cancelado_en', v_c.cancelado_en,
+    'cuentas', v_cuentas,
+    'venta_id', v_c.venta_id,
+    'numero_factura', (select v.numero_factura from public.ventas v where v.id = v_c.venta_id),
+    'estado_factura', (select v.estado from public.ventas v where v.id = v_c.venta_id),
+    'dinero', case when v_c.venta_id is not null then public.dinero_de_la_venta(v_c.venta_id) end,
+    'puede_cerrar', v_puede and v_c.estado = 'abierto',
+    'puede_facturar', v_puede and v_c.estado in ('abierto', 'cerrado') and jsonb_array_length(v_cuentas->'bloqueos') = 0
+                      and (v_cuentas->>'envios')::int > 0 and jsonb_array_length(v_cuentas->'tasas_isv') = 1,
+    'puede_cancelar', v_c.estado in ('abierto', 'cerrado') and not coalesce(public.usuario_es_contador(), false)
+                      and coalesce((select bool_and(public.usuario_puede_autorizar_cancelacion(e.pedido_id))
+                                      from public.envios_de_consolidado e where e.consolidado_id = v_c.id and e.activo), false)
+  ) end;
+end $$;
+
+revoke execute on function public.detalle_de_consolidado(uuid) from public, anon;
+grant execute on function public.detalle_de_consolidado(uuid) to authenticated;
+
+/*
+  La lista del módulo Pedidos. Completa para quien ve el consolidado (D3); para un origen,
+  los consolidados donde tiene envíos, sin cliente ni importes.
+*/
+create or replace function public.bandeja_de_consolidados(p_estado text default 'abierto')
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  v_empresa uuid := public.empresa_del_usuario();
+  v_aqui    uuid := public.ubicacion_del_usuario();
+begin
+  if coalesce(p_estado, '') not in ('abierto', 'cerrado', 'facturado', 'cancelado', 'todos') then
+    raise exception 'Estado desconocido: %', p_estado using errcode = 'PC001';
+  end if;
+
+  if v_empresa is null then
+    raise exception 'Inicia sesión con un usuario activo' using errcode = '42501';
+  end if;
+
+  return coalesce((
+    select jsonb_agg(x.fila order by x.creado_en desc)
+      from (
+        select c.creado_en,
+               jsonb_build_object(
+                 'consolidado_id', c.id, 'numero', c.numero, 'estado', c.estado, 'creado_en', c.creado_en,
+                 'envios', (k.cuentas->>'envios')::int, 'origenes', k.cuentas->'origenes', 'completo', k.completo
+               ) || case when not k.completo then '{}'::jsonb else jsonb_build_object(
+                 'nombre_cliente', cl.nombre, 'destino_id', c.destino_id, 'destino', d.nombre,
+                 'total', (k.cuentas->>'total')::numeric, 'cobrado', (k.cuentas->>'cobrado')::numeric,
+                 'saldo', case when c.venta_id is not null then (public.dinero_de_la_venta(c.venta_id)->>'saldo')::numeric
+                               else (k.cuentas->>'saldo')::numeric end,
+                 'forma_pago', k.cuentas->>'forma_pago', 'bloqueado', jsonb_array_length(k.cuentas->'bloqueos') > 0,
+                 'numero_factura', v.numero_factura
+               ) end as fila
+          from public.pedidos_consolidados c
+          join public.clientes cl on cl.id = c.cliente_id
+          join public.ubicaciones d on d.id = c.destino_id
+          left join public.ventas v on v.id = c.venta_id
+          cross join lateral (
+            select public.cuentas_de_consolidado(c.id) as cuentas,
+                   public.consolidado_visible(c.empresa_id, c.destino_id) as completo
+          ) k
+         where c.empresa_id = v_empresa
+           and (p_estado = 'todos' or c.estado = p_estado)
+           and (k.completo or exists (
+                 select 1 from public.envios_de_consolidado e join public.pedidos_ubicacion p on p.id = e.pedido_id
+                  where e.consolidado_id = c.id and p.origen_id = v_aqui))
+           and (public.usuario_es_admin() or public.usuario_es_contador() or v_aqui is not null)
+         order by c.creado_en desc
+         limit 300
+      ) x
+  ), '[]'::jsonb);
+end $$;
+
+revoke execute on function public.bandeja_de_consolidados(text) from public, anon;
+grant execute on function public.bandeja_de_consolidados(text) to authenticated;
+
+-- ─────────────────────────────────────────────────────────
+-- CERRAR Y FACTURAR
+-- ─────────────────────────────────────────────────────────
+/* D4: el destino lo cierra a mano. Cerrar no factura; no se reabre. */
+create or replace function public.cerrar_consolidado(p_consolidado uuid)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_usuario public.usuarios := public.usuario_de_consolidados('cerrar pedidos consolidados');
+  v_c       public.pedidos_consolidados;
+begin
+  select c.* into v_c
+    from public.pedidos_consolidados c
+   where c.id = p_consolidado and c.empresa_id = v_usuario.empresa_id
+     for update;
+
+  if v_c.id is null then
+    raise exception 'El pedido consolidado no existe en tu empresa' using errcode = 'PC002';
+  end if;
+
+  if v_usuario.rol <> 'admin' and v_usuario.ubicacion_id is distinct from v_c.destino_id then
+    raise exception 'Solo la ubicación destino cierra este pedido consolidado' using errcode = '42501';
+  end if;
+
+  if v_c.estado = 'cerrado' then
+    return public.detalle_de_consolidado(v_c.id) || jsonb_build_object('repetido', true);
+  end if;
+
+  if v_c.estado <> 'abierto' then
+    raise exception 'El pedido consolidado % está %: no se puede cerrar', v_c.numero, v_c.estado using errcode = 'PC004';
+  end if;
+
+  update public.pedidos_consolidados
+     set estado = 'cerrado', cerrado_por = v_usuario.id, cerrado_en = now()
+   where id = v_c.id;
+
+  return public.detalle_de_consolidado(v_c.id) || jsonb_build_object('repetido', false);
+end $$;
+
+revoke execute on function public.cerrar_consolidado(uuid) from public, anon;
+grant execute on function public.cerrar_consolidado(uuid) to authenticated;
+
+/*
+  Una factura por los envíos activos del consolidado. No mueve inventario: cada envío ya
+  lo descontó en su origen al entregarse. Copia los renglones de cada envío con su
+  pedido_id, precio, negociación y nombre congelados, sin recalcular nada.
+  - Todos al contado: factura de contado pagada, con la suma de los cargos.
+  - Alguno a crédito: factura a crédito; lo cobrado en cada envío entra como su abono
+    (pagos.pedido_id), con su ubicación, usuario, fecha y cargo, como la prima de hoy.
+  - El vencimiento lo confirma el destino: no puede ser anterior a hoy ni posterior al más
+    próximo de los acordados en los envíos.
+  Bloqueos: los envíos en orden de id y después el consolidado (el mismo orden de
+  cancelar_pedido). Facturarlo otra vez devuelve lo mismo.
+*/
+create or replace function public.facturar_consolidado(p_consolidado uuid, p_fecha_vencimiento date default null)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_usuario     public.usuarios := public.usuario_de_consolidados('facturar pedidos');
+  v_empresa     uuid := v_usuario.empresa_id;
+  v_c           public.pedidos_consolidados;
+  v_ids         uuid[];
+  v_ids_ahora   uuid[];
+  v_bloqueo     record;
+  v_destino     public.ubicaciones;
+  v_emp         public.empresas;
+  v_fiscal      boolean;
+  v_tasa        numeric;
+  v_correlativo bigint;
+  v_numero      text;
+  v_credito     boolean;
+  v_min_venc    date;
+  v_venc        date;
+  v_hoy         date := (now() at time zone 'America/Tegucigalpa')::date;
+  v_t           record;
+  v_venta_id    uuid;
+  v_pago_id     uuid;
+  v_saldo       numeric;
+  v_p           record;
+  v_ahora       timestamptz := now();
+begin
+  select c.* into v_c from public.pedidos_consolidados c where c.id = p_consolidado and c.empresa_id = v_empresa;
+
+  if v_c.id is null then
+    raise exception 'El pedido consolidado no existe en tu empresa' using errcode = 'PC002';
+  end if;
+
+  if v_usuario.rol <> 'admin' and v_usuario.ubicacion_id is distinct from v_c.destino_id then
+    raise exception 'Solo la ubicación destino puede facturar este pedido consolidado' using errcode = '42501';
+  end if;
+
+  if v_c.estado = 'facturado' then
+    return public.detalle_de_consolidado(v_c.id) || jsonb_build_object('ya_facturado', true);
+  end if;
+
+  select array_agg(e.pedido_id order by e.pedido_id) into v_ids
+    from public.envios_de_consolidado e where e.consolidado_id = v_c.id and e.activo;
+
+  perform 1 from public.pedidos_ubicacion p where p.id = any (v_ids) order by p.id for update;
+
+  select c.* into v_c from public.pedidos_consolidados c where c.id = p_consolidado for update;
+
+  select array_agg(e.pedido_id order by e.pedido_id) into v_ids_ahora
+    from public.envios_de_consolidado e where e.consolidado_id = v_c.id and e.activo;
+
+  if v_c.estado = 'facturado' then
+    return public.detalle_de_consolidado(v_c.id) || jsonb_build_object('ya_facturado', true);
+  end if;
+
+  if v_ids is distinct from v_ids_ahora then
+    raise exception 'El pedido consolidado % cambió mientras lo facturabas: revísalo e inténtalo de nuevo', v_c.numero using errcode = 'PC008';
+  end if;
+
+  if v_c.estado not in ('abierto', 'cerrado') or v_ids is null then
+    raise exception 'El pedido consolidado % está %: no se puede facturar', v_c.numero, v_c.estado using errcode = 'PC004';
+  end if;
+
+  -- D7: un envío por resolver (o en otro estado) bloquea la factura.
+  select p.numero, p.estado into v_bloqueo
+    from public.pedidos_ubicacion p where p.id = any (v_ids) and p.estado <> 'pendiente'
+   order by p.correlativo limit 1;
+
+  if v_bloqueo.numero is not null then
+    raise exception 'El envío % está %: resuélvelo o cancélalo antes de facturar el pedido consolidado', v_bloqueo.numero, replace(v_bloqueo.estado, '_', ' ')
+      using errcode = 'PC006';
+  end if;
+
+  select * into v_destino from public.ubicaciones where id = v_c.destino_id;
+
+  if not v_destino.activa or not v_destino.vende then
+    raise exception 'La ubicación «%» ya no puede facturar: el pedido consolidado sigue pendiente', v_destino.nombre using errcode = 'PI003';
+  end if;
+
+  select count(distinct p.tasa_isv) as tasas_isv, min(p.tasa_isv) as tasa_isv, bool_or(p.forma_pago = 'credito') as credito,
+         min(p.fecha_vencimiento) filter (where p.forma_pago = 'credito') as min_venc,
+         sum(p.subtotal) as subtotal, sum(p.isv) as isv, sum(p.total) as total, sum(p.cargo_por_medio) as cargo,
+         count(distinct p.tasa_cargo) filter (where p.tasa_cargo is not null) as tasas_cargo,
+         min(p.tasa_cargo) as tasa_cargo,
+         count(*) filter (where p.cargo_por_medio > 0 and p.tasa_cargo is null) as cargos_sin_tasa,
+         string_agg(p.numero || ' (' || o.nombre || ')', ', ' order by p.correlativo) as envios
+    into v_t
+    from public.pedidos_ubicacion p join public.ubicaciones o on o.id = p.origen_id
+   where p.id = any (v_ids);
+
+  if v_t.tasas_isv > 1 then
+    raise exception 'Los envíos del pedido consolidado % llevan ISV distinto: no caben en una misma factura', v_c.numero using errcode = 'PC003';
+  end if;
+
+  v_tasa := v_t.tasa_isv;
+  v_credito := v_t.credito;
+  v_min_venc := v_t.min_venc;
+
+  select * into v_emp from public.empresas where id = v_empresa;
+
+  -- La misma decisión que facturar_pedido() (0045) y la venta del POS (0017).
+  v_fiscal := v_destino.emite_fiscal
+          and coalesce(btrim(coalesce(v_emp.cai, '')), '') <> ''
+          and coalesce(v_emp.rango_hasta, 0) > 0
+          and v_emp.fecha_limite_emision is not null;
+
+  if v_fiscal and v_tasa = 0 and coalesce(v_emp.tasa_isv, 15) > 0 then
+    raise exception 'La ubicación «%» emite facturas fiscales y los envíos se armaron sin ISV', v_destino.nombre using errcode = 'PI009';
+  end if;
+
+  -- D5: el vencimiento lo confirma el destino, sin extender lo acordado.
+  if v_credito then
+    if v_min_venc is not null and p_fecha_vencimiento is null then
+      raise exception 'Confirma la fecha de vencimiento: la más próxima acordada en los envíos es %', to_char(v_min_venc, 'DD/MM/YYYY')
+        using errcode = 'PC007';
+    end if;
+
+    if p_fecha_vencimiento is not null and p_fecha_vencimiento < v_hoy then
+      raise exception 'La fecha de vencimiento no puede ser anterior a hoy' using errcode = 'PC007';
+    end if;
+
+    if v_min_venc is not null and p_fecha_vencimiento > v_min_venc then
+      raise exception 'La fecha de vencimiento no puede ser posterior a % (la más próxima acordada en los envíos)', to_char(v_min_venc, 'DD/MM/YYYY')
+        using errcode = 'PC007';
+    end if;
+
+    v_venc := p_fecha_vencimiento;
+  end if;
+
+  if v_fiscal then
+    v_correlativo := public.siguiente_correlativo('factura');
+    v_numero := public.numero_de_factura(
+      v_correlativo, v_emp.cai, v_emp.rango_hasta, v_emp.fecha_limite_emision,
+      v_emp.establecimiento, v_emp.punto_emision, v_emp.tipo_documento
+    );
+  else
+    v_correlativo := public.siguiente_correlativo('interno');
+    v_numero      := public.numero_interno(v_correlativo);
+  end if;
+
+  insert into public.ventas (
+    empresa_id, cliente_id, usuario_id, ubicacion_id,
+    numero_factura, correlativo, es_fiscal, fecha,
+    nombre_cliente, rtn_comprador,
+    subtotal, isv, tasa_isv, total,
+    forma_pago, fecha_vencimiento, estado,
+    cai_emision, rango_desde_emision, rango_hasta_emision, fecha_limite_emision_emision,
+    nota, cargo_por_medio, tasa_cargo, consolidado_id
+  )
+  select v_empresa, v_c.cliente_id, v_usuario.id, v_c.destino_id,
+         v_numero, v_correlativo, v_fiscal, v_ahora,
+         p.nombre_cliente, p.rtn_comprador,
+         v_t.subtotal, v_t.isv, v_tasa, v_t.total,
+         case when v_credito then 'credito' else 'contado' end, v_venc,
+         case when v_credito then 'pendiente' else 'pagada' end,
+         case when v_fiscal then coalesce(v_emp.cai, '') else '' end,
+         case when v_fiscal then v_emp.rango_desde end,
+         case when v_fiscal then v_emp.rango_hasta end,
+         case when v_fiscal then v_emp.fecha_limite_emision end,
+         'Pedido consolidado ' || v_c.numero || ': ' || v_t.envios,
+         case when v_credito then 0 else v_t.cargo end,
+         case when v_credito or v_t.tasas_cargo <> 1 or v_t.cargos_sin_tasa > 0 then null else v_t.tasa_cargo end,
+         v_c.id
+    from public.pedidos_ubicacion p
+   where p.id = any (v_ids)
+   order by p.correlativo
+   limit 1
+  returning id into v_venta_id;
+
+  -- D8: cada renglón con su envío, en el orden de los envíos.
+  insert into public.detalle_venta (
+    empresa_id, venta_id, producto_id, nombre, codigo, cantidad, precio, subtotal,
+    precio_referencia, negociado_por, negociado_por_nombre, negociado_en, motivo_negociacion, pedido_id
+  )
+  select v_empresa, v_venta_id, d.producto_id, d.nombre, d.codigo, d.cantidad, d.precio, d.subtotal,
+         d.precio_referencia, d.negociado_por, d.negociado_por_nombre, d.negociado_en, d.motivo_negociacion, d.pedido_id
+    from public.pedido_detalle d
+    join public.pedidos_ubicacion p on p.id = d.pedido_id
+   where d.pedido_id = any (v_ids)
+   order by p.correlativo, d.producto_id;
+
+  -- D5: lo cobrado en cada envío, abono de esta factura (una sola vez por envío).
+  if v_credito then
+    v_saldo := v_t.total;
+
+    for v_p in
+      select p.*, o.nombre as origen
+        from public.pedidos_ubicacion p join public.ubicaciones o on o.id = p.origen_id
+       where p.id = any (v_ids) and p.cobrado > 0
+       order by p.entregado_en, p.correlativo
+    loop
+      insert into public.pagos (
+        empresa_id, cliente_id, usuario_id, ubicacion_id,
+        monto, saldo_anterior, saldo_posterior, fecha,
+        nota, cargo_por_medio, tasa_cargo, pedido_id
+      ) values (
+        v_empresa, v_c.cliente_id, v_p.entregado_por, v_p.origen_id,
+        v_p.cobrado, v_saldo, v_saldo - v_p.cobrado, v_p.entregado_en,
+        case when v_p.forma_pago = 'credito' then 'Prima del pedido ' else 'Pago al contado del pedido ' end
+          || v_p.numero || ', recibido en ' || v_p.origen || ' (' || v_c.numero || ')',
+        v_p.cargo_por_medio, v_p.tasa_cargo, v_p.id
+      )
+      returning id into v_pago_id;
+
+      insert into public.abonos (
+        empresa_id, venta_id, usuario_id, monto, fecha, nota, pago_id, saldo_anterior, saldo_posterior
+      ) values (
+        v_empresa, v_venta_id, v_p.entregado_por, v_p.cobrado, v_p.entregado_en,
+        case when v_p.forma_pago = 'credito' then 'Prima del pedido ' else 'Pago al contado del pedido ' end || v_p.numero,
+        v_pago_id, v_saldo, v_saldo - v_p.cobrado
+      );
+
+      v_saldo := v_saldo - v_p.cobrado;
+    end loop;
+  end if;
+
+  update public.pedidos_ubicacion
+     set estado = 'facturado',
+         venta_id = v_venta_id,
+         facturado_por = v_usuario.id,
+         facturado_por_nombre = v_usuario.nombre,
+         facturado_en = v_ahora
+   where id = any (v_ids);
+
+  insert into public.eventos_de_pedido (empresa_id, pedido_id, tipo, usuario_id, usuario_nombre, ubicacion_usuario, detalle)
+  select v_empresa, p.id, 'facturado', v_usuario.id, v_usuario.nombre, v_usuario.ubicacion_id,
+         jsonb_build_object('venta_id', v_venta_id, 'numero_factura', v_numero, 'es_fiscal', v_fiscal,
+                            'consolidado_id', v_c.id, 'consolidado', v_c.numero)
+    from public.pedidos_ubicacion p where p.id = any (v_ids);
+
+  update public.pedidos_consolidados
+     set estado = 'facturado',
+         venta_id = v_venta_id,
+         facturado_por = v_usuario.id,
+         facturado_por_nombre = v_usuario.nombre,
+         facturado_en = v_ahora,
+         cerrado_por = coalesce(cerrado_por, v_usuario.id),
+         cerrado_en = coalesce(cerrado_en, v_ahora)
+   where id = v_c.id;
+
+  return public.detalle_de_consolidado(v_c.id) || jsonb_build_object('ya_facturado', false, 'es_fiscal', v_fiscal);
+end $$;
+
+revoke execute on function public.facturar_consolidado(uuid, date) from public, anon;
+grant execute on function public.facturar_consolidado(uuid, date) to authenticated;
+
