@@ -3,6 +3,7 @@ import {
   FaBox,
   FaBoxes,
   FaChartBar,
+  FaClipboardList,
   FaCashRegister,
   FaCog,
   FaExchangeAlt,
@@ -114,6 +115,19 @@ export const GRUPOS_DEL_MENU = [
         permiso: PERMISSIONS.INVENTORY_OWN,
         // Contador de traslados por recibir (0056).
         aviso: "traslados-por-recibir",
+      },
+      /*
+        Reabastecimiento (0064) no cuelga de un permiso: lo tiene quien trabaja en una
+        ubicación habilitada, y el administrador. Lo decide la base en cada consulta
+        (resumen_de_reabastecimiento) y el menú solo lo pregunta con porUbicacion.
+      */
+      {
+        to: "/reabastecimiento",
+        label: "Reabastecimiento",
+        Icono: FaClipboardList,
+        permiso: null,
+        porUbicacion: true,
+        aviso: "reabastecimiento",
       },
       {
         to: "/locations",
@@ -251,3 +265,15 @@ export function tituloDeLaRuta(pathname) {
 */
 export const tieneModulosDebajo = (to) =>
   MODULOS_DEL_MENU.some((otro) => otro.to.startsWith(`${to}/`))
+
+// Lo que oye el lector de pantalla junto al número de cada aviso.
+const TEXTOS_DE_AVISO = {
+  "traslados-por-recibir": ["por recibir", "por recibir"],
+  reabastecimiento: ["producto por reabastecer", "productos por reabastecer"],
+}
+
+export function textoDelAviso(aviso, cantidad) {
+  const [uno, varios] = TEXTOS_DE_AVISO[aviso] || ["pendiente", "pendientes"]
+
+  return cantidad === 1 ? `1 ${uno}` : `${cantidad} ${varios}`
+}

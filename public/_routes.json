@@ -9,6 +9,7 @@
     "/products",
     "/inventory",
     "/inventory/transfers",
+    "/reabastecimiento",
     "/clients",
     "/suppliers",
     "/sales-history",

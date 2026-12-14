@@ -11,6 +11,7 @@ import ClientsProvider from './context/ClientsContext'
 import LocationsProvider from './context/LocationsContext'
 import QuotesProvider from './context/QuotesContext'
 import SinConexionProvider from './context/SinConexionContext'
+import ReabastecimientoProvider from './context/ReabastecimientoContext'
 
 import { registrarServiceWorker } from './registrarServiceWorker'
 
@@ -30,7 +31,9 @@ ReactDOM.createRoot(document.getElementById('root')).render(
             <LocationsProvider>
               <SalesProvider>
                 <QuotesProvider>
-                  <App />
+                  <ReabastecimientoProvider>
+                    <App />
+                  </ReabastecimientoProvider>
                 </QuotesProvider>
               </SalesProvider>
             </LocationsProvider>

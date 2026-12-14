@@ -13,3 +13,5 @@ export const QuotesContext = createContext(null)
 export const SalesContext = createContext(null)
 // Sin proveedor vale null: la pantalla funciona como siempre, solo en línea.
 export const SinConexionContext = createContext(null)
+// Sin proveedor vale null: el módulo Reabastecimiento (0064) no aparece.
+export const ReabastecimientoContext = createContext(null)
