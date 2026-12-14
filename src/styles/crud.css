@@ -450,3 +450,70 @@
     justify-content: center;
   }
 }
+
+/*
+  «Nueva categoría» y «Nueva marca» (0063): un panel dentro del mismo formulario, con
+  el acento suave de la marca para distinguirlo de los campos del producto.
+*/
+.crud .alta-en-catalogo {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: 0;
+  padding: var(--space-3) var(--space-4) var(--space-4);
+  border: 1px solid var(--border-strong);
+  border-left: 4px solid var(--primary);
+  border-radius: var(--radius-md);
+  background: var(--primary-soft);
+}
+
+.crud .alta-en-catalogo legend {
+  padding: 0 var(--space-1);
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.crud .alta-en-catalogo-campos {
+  display: grid;
+  grid-template-columns: 2fr 1fr;
+  gap: var(--space-3);
+}
+
+.crud .alta-en-catalogo-parecidos,
+.crud .alta-en-catalogo-error {
+  margin: 0;
+  font-size: 13px;
+}
+
+.crud .alta-en-catalogo-parecidos {
+  color: var(--warning);
+}
+
+.crud .alta-en-catalogo-error {
+  font-weight: 600;
+  color: var(--danger);
+}
+
+.crud .alta-en-catalogo-acciones {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
+/* Vacío, el aviso no ocupa sitio; sigue en el árbol para anunciar lo creado. */
+.crud .alta-en-catalogo-aviso:empty {
+  margin-top: -6px;
+}
+
+@media (max-width: 560px) {
+  .crud .alta-en-catalogo-campos {
+    grid-template-columns: 1fr;
+  }
+
+  .crud .alta-en-catalogo-acciones .btn {
+    flex: 1 1 auto;
+    justify-content: center;
+  }
+}

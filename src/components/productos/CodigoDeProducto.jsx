@@ -1,4 +1,5 @@
-import { FaMagic } from "react-icons/fa"
+import { cloneElement } from "react"
+import { FaMagic, FaPlus } from "react-icons/fa"
 
 import { categoriaDelCatalogo } from "../../hooks/useCodigoGenerado"
 
@@ -20,9 +21,9 @@ function ayudaDelCodigo({ catalogo, sugerencia, categoria, marca, codigo }) {
   if (sugerencia) return "Código manual: se guarda tal como lo escribiste."
   if (!catalogo.cargado) return "Cargando las categorías y marcas…"
   if (catalogo.error) return `${catalogo.error} Puedes escribir el código a mano.`
-  if (catalogo.categorias.length === 0) return "Para generar códigos, el administrador crea categorías y marcas en Configuración."
-  if (!categoria) return "Para generar el código, elige una categoría activa del catálogo."
-  if (!marca) return "Para generar el código, elige también la marca (Genérica si no tiene)."
+  if (catalogo.categorias.length === 0) return "Para generar códigos, crea la categoría con «Nueva categoría» y la marca con «Nueva marca»."
+  if (!categoria) return "Para generar el código, elige una categoría activa del catálogo o créala con «Nueva categoría»."
+  if (!marca) return "Para generar el código, elige también la marca (Genérica si no tiene) o créala con «Nueva marca»."
 
   return ""
 }
@@ -93,5 +94,42 @@ export function SelectorDeMarca({ marcas, valor, onCambiar, ...atributos }) {
         </option>
       ))}
     </select>
+  )
+}
+
+/*
+  Categoría o Marca con su botón «Nueva categoría» o «Nueva marca» al lado (0063), en
+  la misma fila que «Generar código». El control llega como hijo y aquí recibe su id y
+  la ayuda; el panel de alta lo pinta el formulario, debajo de los dos campos.
+*/
+export function CampoConAlta({ id, etiqueta, tipo, ayuda = "", aviso = null, puedeCrear, abierto, onAlternar, children }) {
+  const mensaje = aviso?.tipo === tipo ? aviso.mensaje : ""
+  const describe = [ayuda && `${id}-ayuda`, mensaje && `${id}-aviso`].filter(Boolean).join(" ") || undefined
+  const nombre = tipo === "categoria" ? "Nueva categoría" : "Nueva marca"
+
+  return (
+    <div className="field">
+      <label htmlFor={id}>{etiqueta}</label>
+
+      <div className="campo-codigo-fila">
+        {cloneElement(children, { id, "aria-describedby": describe })}
+
+        {puedeCrear && (
+          <button
+            type="button"
+            className="btn btn-secondary"
+            aria-expanded={abierto}
+            aria-controls={abierto ? `products-nueva-${tipo}` : undefined}
+            onClick={() => onAlternar(tipo)}
+          >
+            <FaPlus aria-hidden="true" />
+            {nombre}
+          </button>
+        )}
+      </div>
+
+      {ayuda && <span className="hint" id={`${id}-ayuda`}>{ayuda}</span>}
+      <span className="hint alta-en-catalogo-aviso" id={`${id}-aviso`} role="status">{mensaje}</span>
+    </div>
   )
 }
