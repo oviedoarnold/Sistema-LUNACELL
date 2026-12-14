@@ -1969,3 +1969,375 @@ begin
   );
 end $$;
 
+-- ─────────────────────────────────────────────────────────
+-- LO QUE VA DE LA FACTURA AL PEDIDO
+-- ─────────────────────────────────────────────────────────
+/*
+  Las funciones que iban de la factura a su pedido por ventas.pedido_id ahora van por
+  pedidos_ubicacion.venta_id, que en una factura normal de pedido es exactamente lo mismo
+  (un pedido) y en una consolidada son sus envíos. Fuera de esa unión, el código es el de
+  su última versión, sin cambios.
+*/
+
+-- resumen_de_pedido() (0045) con el consolidado del envío, si lo tiene.
+create or replace function public.resumen_de_pedido(p_pedido uuid)
+returns jsonb
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select jsonb_build_object(
+    'pedido_id',      p.id,
+    'numero',         p.numero,
+    'estado',         p.estado,
+    'origen_id',      p.origen_id,
+    'origen',         o.nombre,
+    'destino_id',     p.destino_id,
+    'destino',        d.nombre,
+    'cliente_id',     p.cliente_id,
+    'nombre_cliente', p.nombre_cliente,
+    'forma_pago',     p.forma_pago,
+    'subtotal',       p.subtotal,
+    'isv',            p.isv,
+    'tasa_isv',       p.tasa_isv,
+    'total',          p.total,
+    'cobrado',        p.cobrado,
+    'saldo',          p.total - p.cobrado,
+    'cargo',          p.cargo_por_medio,
+    'entregado_en',   p.entregado_en,
+    'venta_id',       p.venta_id,
+    'numero_factura', v.numero_factura,
+    'facturado_en',   p.facturado_en
+  ) || coalesce(public.consolidado_del_envio(p.id), '{}'::jsonb)
+    from public.pedidos_ubicacion p
+    join public.ubicaciones o on o.id = p.origen_id
+    join public.ubicaciones d on d.id = p.destino_id
+    left join public.ventas v on v.id = p.venta_id
+   where p.id = p_pedido
+$$;
+
+
+-- bandeja_de_pedidos() (0045) con el consolidado de cada envío, si lo tiene.
+create or replace function public.bandeja_de_pedidos(p_vista text default 'recibidos', p_estado text default 'pendiente')
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+begin
+  if coalesce(p_vista, '') not in ('recibidos', 'enviados') then
+    raise exception 'Bandeja desconocida: %', p_vista using errcode = 'PI001';
+  end if;
+
+  if coalesce(p_estado, '') not in ('pendiente', 'facturado', 'por_resolver', 'cancelado', 'todos') then
+    raise exception 'Estado desconocido: %', p_estado using errcode = 'PI001';
+  end if;
+
+  return coalesce((
+    select jsonb_agg(x.fila order by x.entregado_en desc)
+      from (
+        select p.entregado_en,
+               jsonb_build_object(
+                 'pedido_id', p.id,
+                 'numero', p.numero,
+                 'estado', p.estado,
+                 'origen_id', p.origen_id,
+                 'origen', o.nombre,
+                 'destino_id', p.destino_id,
+                 'destino', d.nombre,
+                 'nombre_cliente', p.nombre_cliente,
+                 'forma_pago', p.forma_pago,
+                 'total', p.total,
+                 'cobrado', p.cobrado,
+                 'saldo', p.total - p.cobrado,
+                 'entregado_en', p.entregado_en,
+                 'entregado_por', p.entregado_por_nombre,
+                 'facturado_en', p.facturado_en,
+                 'numero_factura', v.numero_factura,
+                 'leido', exists (
+                   select 1 from public.pedido_lecturas r
+                    where r.pedido_id = p.id and r.usuario_id = public.usuario_actual()
+                 )
+               ) || coalesce(public.consolidado_del_envio(p.id), '{}'::jsonb) as fila
+          from public.pedidos_de_la_bandeja(p_vista) p
+          join public.ubicaciones o on o.id = p.origen_id
+          join public.ubicaciones d on d.id = p.destino_id
+          left join public.ventas v on v.id = p.venta_id
+         where p_estado = 'todos' or p.estado = p_estado
+         order by p.entregado_en desc
+         limit 300
+      ) x
+  ), '[]'::jsonb);
+end $$;
+
+
+-- dinero_de_la_venta() (0052): los cobros de todos los envíos de la factura.
+create or replace function public.dinero_de_la_venta(p_venta uuid)
+returns jsonb
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  with
+  v as (select * from public.ventas where id = p_venta),
+  dev as (
+    select coalesce(sum(valor), 0) as valor, coalesce(sum(cargo), 0) as cargo,
+           coalesce(sum(ajuste_credito), 0) as ajuste, coalesce(sum(a_favor), 0) as a_favor
+      from public.devoluciones_de_venta where venta_id = p_venta
+  ),
+  reemb as (select medio, sum(importe) as importe from public.reembolsos_de_venta where venta_id = p_venta group by medio),
+  cobros as (
+    select c.medio, sum(c.monto + c.cargo) as cobrado
+      from public.cobros_por_medio c, v
+     where c.venta_id = v.id
+        or c.pedido_id in (select p.id from public.pedidos_ubicacion p where p.venta_id = v.id)
+     group by c.medio
+  ),
+  medios as (
+    select m.medio,
+           coalesce(c.cobrado, case when m.medio = 'efectivo' and not exists (select 1 from cobros) and v.forma_pago = 'contado'
+                                    then v.total + v.cargo_por_medio else 0 end) as cobrado,
+           coalesce(r.importe, 0) as reembolsado
+      from unnest(array['efectivo', 'transferencia', 'tarjeta', 'enlace']) as m (medio)
+      cross join v
+      left join cobros c on c.medio = m.medio
+      left join reemb r on r.medio = m.medio
+  ),
+  pagado as (
+    select coalesce(sum(a.monto) filter (where a.devolucion_id is null), 0) as real,
+           coalesce(sum(a.monto), 0) as todo
+      from public.abonos a where a.venta_id = p_venta
+  )
+  select jsonb_build_object(
+    'total', v.total, 'cargo_original', v.cargo_por_medio, 'forma_pago', v.forma_pago,
+    'devuelto', dev.valor, 'cargo_devuelto', dev.cargo,
+    'neto', v.total - dev.valor,
+    'pagado', case when v.forma_pago = 'contado' then v.total + v.cargo_por_medio else pagado.real end,
+    'saldo', case when v.forma_pago = 'credito' and v.estado <> 'anulada' then greatest(round(v.total - pagado.todo, 2), 0) else 0 end,
+    'ajuste_credito', dev.ajuste, 'a_favor', dev.a_favor,
+    'reembolsado', coalesce((select sum(importe) from reemb), 0),
+    'pendiente', dev.a_favor - coalesce((select sum(importe) from reemb), 0),
+    'medios', (select jsonb_agg(jsonb_build_object('medio', medio, 'cobrado', cobrado, 'reembolsado', reembolsado)
+                                order by array_position(array['efectivo', 'transferencia', 'tarjeta', 'enlace'], medio))
+                 from medios where cobrado > 0 or reembolsado > 0)
+  )
+    from v, dev, pagado
+$$;
+
+
+-- caja_de_pedidos_del_dia() (0046): una fila por factura, con todos sus envíos.
+create or replace function public.caja_de_pedidos_del_dia(p_desde timestamptz, p_hasta timestamptz, p_ubicacion uuid)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  p_empresa uuid := public.empresa_del_usuario();
+begin
+  if p_empresa is null or not coalesce(public.usuario_es_admin(), false) then
+    raise exception 'La caja por ubicación es solo para administradores' using errcode = '42501';
+  end if;
+
+  return jsonb_build_object(
+    'cobros', coalesce((
+      select jsonb_agg(
+               jsonb_build_object(
+                 'id', c.id, 'fecha', c.fecha, 'ubicacion_id', c.ubicacion_id, 'ubicacion', u.nombre,
+                 'usuario_id', c.usuario_id, 'medio', c.medio, 'monto', c.monto, 'cargo', c.cargo, 'tasa', c.tasa_cargo,
+                 'referencia', c.referencia, 'pedido_id', p.id, 'pedido', p.numero, 'forma_pago', p.forma_pago,
+                 'destino', d.nombre, 'cliente', p.nombre_cliente, 'factura', v.numero_factura
+               )
+               order by c.fecha, c.id
+             )
+        from public.cobros_por_medio c
+        join public.pedidos_ubicacion p on p.id = c.pedido_id
+        join public.ubicaciones d on d.id = p.destino_id
+        left join public.ubicaciones u on u.id = c.ubicacion_id
+        left join public.ventas v on v.id = p.venta_id
+       where c.empresa_id = p_empresa
+         and c.fecha >= p_desde and c.fecha < p_hasta
+         and (p_ubicacion is null or c.ubicacion_id = p_ubicacion)
+    ), '[]'::jsonb),
+    'facturas', coalesce((
+      select jsonb_agg(jsonb_build_object('venta_id', v.id, 'ubicacion_id', v.ubicacion_id, 'total', v.total, 'cargo', v.cargo_por_medio,
+                                          'pedido', e.pedido, 'cobrado_en', e.cobrado_en))
+        from public.ventas v
+        cross join lateral (
+          select string_agg(p.numero, ', ' order by p.correlativo) as pedido,
+                 string_agg(distinct o.nombre, ', ') as cobrado_en
+            from public.pedidos_ubicacion p
+            join public.ubicaciones o on o.id = p.origen_id
+           where p.venta_id = v.id
+        ) e
+       where v.empresa_id = p_empresa
+         and e.pedido is not null
+         and v.estado <> 'anulada' and v.forma_pago = 'contado'
+         and v.fecha >= p_desde and v.fecha < p_hasta
+         and (p_ubicacion is null or v.ubicacion_id = p_ubicacion)
+    ), '[]'::jsonb),
+    'primas', coalesce((
+      select jsonb_agg(jsonb_build_object('abono_id', a.id, 'pago_id', g.id, 'ubicacion_id', g.ubicacion_id, 'usuario_id', a.usuario_id,
+                                          'monto', a.monto, 'cargo', g.cargo_por_medio, 'pedido_id', g.pedido_id))
+        from public.abonos a
+        join public.pagos g on g.id = a.pago_id
+       where a.empresa_id = p_empresa
+         and g.pedido_id is not null and g.estado = 'aplicado'
+         and a.fecha >= p_desde and a.fecha < p_hasta
+         and (p_ubicacion is null or g.ubicacion_id = p_ubicacion)
+    ), '[]'::jsonb),
+    'liquidaciones', coalesce((
+      select jsonb_agg(
+               jsonb_build_object(
+                 'id', l.id, 'numero', l.numero, 'fecha_efectiva', l.fecha_efectiva, 'estado', l.estado,
+                 'origen', o.nombre, 'destino', d.nombre, 'monto', l.monto, 'metodo', l.metodo, 'referencia', l.referencia,
+                 'registrada_por', l.registrada_por_nombre, 'resuelta_por', l.resuelta_por_nombre
+               )
+               order by l.correlativo
+             )
+        from public.liquidaciones_ubicacion l
+        join public.ubicaciones o on o.id = l.origen_id
+        join public.ubicaciones d on d.id = l.destino_id
+       where l.empresa_id = p_empresa
+         and l.fecha_efectiva = (p_desde at time zone 'America/Tegucigalpa')::date
+         and (p_ubicacion is null or p_ubicacion in (l.origen_id, l.destino_id))
+    ), '[]'::jsonb),
+    'saldos', coalesce((
+      select jsonb_agg(to_jsonb(x) order by x.origen, x.destino)
+        from (
+          select s.origen_id, o.nombre as origen, s.destino_id, d.nombre as destino,
+                 sum(s.efectivo) as efectivo, sum(s.por_confirmar) as por_confirmar,
+                 sum(s.liquidado) as liquidado, sum(s.pendiente) as pendiente
+            from public.saldos_de_pedidos(p_empresa) s
+            join public.ubicaciones o on o.id = s.origen_id
+            join public.ubicaciones d on d.id = s.destino_id
+           where s.efectivo > 0
+             and (p_ubicacion is null or p_ubicacion in (s.origen_id, s.destino_id))
+           group by s.origen_id, o.nombre, s.destino_id, d.nombre
+        ) x
+    ), '[]'::jsonb)
+  );
+end $$;
+
+
+-- reporte_medios_de_caja_base() (la de la 0046, renombrada en la 0048): el medio de cada envío de la factura.
+create or replace function public.reporte_medios_de_caja_base(p_dia date default null, p_ubicacion uuid default null)
+returns jsonb
+language plpgsql
+stable
+security invoker
+set search_path = ''
+as $$
+declare
+  v_base   jsonb := public.reporte_medios_de_pago(p_dia, p_ubicacion);
+  v_dia    date := coalesce(p_dia, (now() at time zone 'America/Tegucigalpa')::date);
+  v_caja   jsonb;
+  v_cobros jsonb;
+  v_quitar jsonb;
+  v_t      jsonb := v_base->'totales';
+  v_monto  numeric;
+  v_cargo  numeric;
+  v_menos  numeric;
+begin
+  v_caja := public.caja_de_pedidos_del_dia(
+    v_dia::timestamp at time zone 'America/Tegucigalpa',
+    (v_dia + 1)::timestamp at time zone 'America/Tegucigalpa',
+    p_ubicacion);
+
+  v_cobros := v_caja->'cobros';
+
+  -- Lo que el reporte base contaba «sin registrar» y es de pedidos: facturas de contado y primas.
+  v_quitar := coalesce((
+    select jsonb_agg(jsonb_build_object('ubicacion_id', f->>'ubicacion_id', 'monto', (f->>'total')::numeric))
+      from jsonb_array_elements(v_caja->'facturas') f
+     where not exists (select 1 from public.cobros_por_medio c where c.venta_id = (f->>'venta_id')::uuid)
+  ), '[]'::jsonb) || coalesce((
+    select jsonb_agg(jsonb_build_object('ubicacion_id', p->>'ubicacion_id', 'monto', (p->>'monto')::numeric))
+      from jsonb_array_elements(v_caja->'primas') p
+     where not exists (select 1 from public.cobros_por_medio c where c.pago_id = (p->>'pago_id')::uuid)
+  ), '[]'::jsonb);
+
+  v_monto := public.sumar_de(v_cobros, 'monto');
+  v_cargo := public.sumar_de(v_cobros, 'cargo');
+  v_menos := public.sumar_de(v_quitar, 'monto');
+
+  v_t := v_t || jsonb_build_object(
+    'total', (v_t->>'total')::numeric - v_menos + v_monto,
+    'registrado', (v_t->>'registrado')::numeric + v_monto,
+    'sin_registrar', (v_t->>'sin_registrar')::numeric - v_menos,
+    'cargos', (v_t->>'cargos')::numeric + v_cargo,
+    'total_cobrado', (v_t->>'total_cobrado')::numeric - v_menos + v_monto + v_cargo,
+    'por_cuenta_de_otras', v_monto
+  );
+
+  return v_base || jsonb_build_object(
+    'totales', v_t,
+
+    'por_medio', coalesce((
+      select jsonb_agg(to_jsonb(x) order by x.orden)
+        from (
+          select medio, sum(operaciones)::int as operaciones, sum(monto) as monto, sum(cargo) as cargo,
+                 sum(monto) + sum(cargo) as total_cobrado,
+                 array_position(array['efectivo', 'transferencia', 'tarjeta', 'enlace', 'sin_registrar'], medio) as orden
+            from (
+              select m->>'medio' as medio, (m->>'operaciones')::numeric as operaciones, (m->>'monto')::numeric as monto, (m->>'cargo')::numeric as cargo
+                from jsonb_array_elements(v_base->'por_medio') m
+              union all
+              select 'sin_registrar', -1, -(q->>'monto')::numeric, 0 from jsonb_array_elements(v_quitar) q
+              union all
+              select c->>'medio', 1, (c->>'monto')::numeric, (c->>'cargo')::numeric from jsonb_array_elements(v_cobros) c
+            ) todo
+           group by medio
+          having sum(operaciones) > 0 or sum(monto) <> 0
+        ) x
+    ), '[]'::jsonb),
+
+    'por_ubicacion', coalesce((
+      select jsonb_agg(to_jsonb(x) order by x.total desc, x.ubicacion)
+        from (
+          select t.ubicacion_id, coalesce(u.nombre, 'Sin ubicación') as ubicacion,
+                 sum(t.efectivo) as efectivo, sum(t.transferencia) as transferencia, sum(t.tarjeta) as tarjeta,
+                 sum(t.enlace) as enlace, sum(t.sin_registrar) as sin_registrar,
+                 sum(t.efectivo + t.transferencia + t.tarjeta + t.enlace + t.sin_registrar) as total,
+                 sum(t.cargo) as cargo, sum(t.por_cuenta_de_otras) as por_cuenta_de_otras
+            from (
+              select (b->>'ubicacion_id')::uuid as ubicacion_id, (b->>'efectivo')::numeric as efectivo, (b->>'transferencia')::numeric as transferencia,
+                     (b->>'tarjeta')::numeric as tarjeta, (b->>'enlace')::numeric as enlace, (b->>'sin_registrar')::numeric as sin_registrar,
+                     (b->>'cargo')::numeric as cargo, 0::numeric as por_cuenta_de_otras
+                from jsonb_array_elements(v_base->'por_ubicacion') b
+              union all
+              select (q->>'ubicacion_id')::uuid, 0, 0, 0, 0, -(q->>'monto')::numeric, 0, 0 from jsonb_array_elements(v_quitar) q
+              union all
+              select (c->>'ubicacion_id')::uuid,
+                     case when c->>'medio' = 'efectivo' then (c->>'monto')::numeric else 0 end,
+                     case when c->>'medio' = 'transferencia' then (c->>'monto')::numeric else 0 end,
+                     case when c->>'medio' = 'tarjeta' then (c->>'monto')::numeric else 0 end,
+                     case when c->>'medio' = 'enlace' then (c->>'monto')::numeric else 0 end,
+                     0, (c->>'cargo')::numeric, (c->>'monto')::numeric
+                from jsonb_array_elements(v_cobros) c
+            ) t
+            left join public.ubicaciones u on u.id = t.ubicacion_id
+           group by t.ubicacion_id, u.nombre
+          having sum(t.efectivo + t.transferencia + t.tarjeta + t.enlace + t.sin_registrar) <> 0 or sum(t.cargo) <> 0
+        ) x
+    ), '[]'::jsonb),
+
+    -- El medio de una factura de pedido es el de su cobro en origen; el de la prima, igual.
+    'por_venta', (v_base->'por_venta') || coalesce((
+      select jsonb_object_agg(f->>'venta_id', (
+               select jsonb_agg(jsonb_build_object('medio', c.medio, 'monto', c.monto, 'cargo', c.cargo, 'tasa', c.tasa_cargo, 'referencia', c.referencia) order by c.medio)
+                 from public.cobros_por_medio c
+                 join public.pedidos_ubicacion p on p.id = c.pedido_id
+                where p.venta_id = (f->>'venta_id')::uuid
+             ))
+        from jsonb_array_elements(v_caja->'facturas') f
+       where exists (select 1 from public.pedidos_ubicacion p join public.cobros_por_medio c on c.pedido_id = p.id where p.venta_id = (f->>'venta_id')::uuid)
+    ), '{}'::jsonb),
+
+    'cobros_de_pedidos', v_cobros
+  );
+end $$;
