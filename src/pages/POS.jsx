@@ -46,9 +46,11 @@ import PrecioDeLinea from "../components/pos/PrecioDeLinea"
 import OpcionesDePedido from "../components/pos/OpcionesDePedido"
 import AvisoDeClientesDelDestino from "../components/pos/AvisoDeClientesDelDestino"
 import PagoParcialDelPedido from "../components/pos/PagoParcialDelPedido"
+import PedidoDelEnvio from "../components/pos/PedidoDelEnvio"
 import { entregarPedido, traerPreciosDePedido } from "../lib/api/pedidos"
 import { asociarClienteAUbicacion } from "../lib/api/carteras"
 import { useClientesDelDestino } from "../hooks/useClientesDelDestino"
+import { usePedidosAbiertos } from "../hooks/usePedidosAbiertos"
 import { avisarCambioDePedidos } from "../hooks/useAvisosDePedidos"
 import { useBloqueoDeActualizacion } from "../hooks/useBloqueoDeActualizacion"
 import { esPrecioValido, necesitaMotivo, problemaDelPrecioNegociado } from "../utils/preciosNegociados"
@@ -402,6 +404,24 @@ function POS() {
     lista que todavía carga o que falló no suelta a nadie: el envío espera.
   */
   const clienteFueraDelDestino = esPedido && Boolean(selectedClient?.id) && clientesDelDestino.listo && !esClienteDelDestino(selectedClient)
+
+  /*
+    ¿Pedido nuevo o agregar el envío a uno abierto del cliente? (0061). La elección vale
+    para ese destino y ese cliente: si cambia cualquiera de los dos, vuelve a «nuevo» y
+    hay que elegir otra vez.
+  */
+  const claveDelEnvio = `${destino?.id || ""}|${selectedClient?.id || ""}`
+  const [eleccionDelEnvio, setEleccionDelEnvio] = useState({ clave: claveDelEnvio, modo: "nuevo" })
+
+  // Cualquier cambio de destino o de cliente la anula, también si después se vuelve al mismo.
+  if (eleccionDelEnvio.clave !== claveDelEnvio) setEleccionDelEnvio({ clave: claveDelEnvio, modo: "nuevo" })
+
+  const elegirPedidoDelEnvio = (eleccion) => setEleccionDelEnvio({ ...eleccion, clave: claveDelEnvio })
+  const pedidosAbiertos = usePedidosAbiertos(
+    destino?.id || "",
+    selectedClient?.id || "",
+    esPedido && !sinServidor && eleccionDelEnvio.modo === "agregar"
+  )
 
   useEffect(() => {
     if (clienteFueraDelDestino) handleClearClient()
@@ -767,6 +787,7 @@ function POS() {
     else if (prima === null) problema = ["Pago parcial no válido", "Escribe el monto del pago parcial con hasta dos decimales."]
     else if (pagoParcial && paymentType === "credito" && prima === 0) problema = ["Falta el pago parcial", "Escribe cuánto entrega el cliente, o desmarca «Hacer pago parcial»."]
     else if (prima >= totalACobrar) problema = ["Pago parcial no válido", "El pago parcial debe ser menor que el total. Si el cliente paga todo, envíalo al contado."]
+    else if (eleccionDelEnvio.modo === "agregar" && !eleccionDelEnvio.id) problema = ["Elige el pedido", "Elige el pedido abierto al que se agrega este envío, o crea un pedido nuevo."]
 
     if (problema) Swal.fire({ icon: "warning", title: problema[0], text: problema[1] })
 
@@ -1071,7 +1092,11 @@ function POS() {
     const confirmacion = await Swal.fire({
       icon: "question",
       title: `¿Entregar y enviar a ${destino.name}?`,
-      text: `${nombreDeAqui || "Esta ubicación"} entrega ${unidades} ${unidades === 1 ? "unidad" : "unidades"} ahora y su inventario baja. ${destino.name} recibe el pedido y emite la factura.`,
+      text: `${nombreDeAqui || "Esta ubicación"} entrega ${unidades} ${unidades === 1 ? "unidad" : "unidades"} ahora y su inventario baja. ${
+        eleccionDelEnvio.id
+          ? `El envío se agrega al pedido ${eleccionDelEnvio.numero}: ${destino.name} emitirá una sola factura con todos sus envíos.`
+          : `${destino.name} recibe el pedido y emite la factura.`
+      }`,
       showCancelButton: true,
       confirmButtonText: "Entregar y enviar",
       cancelButtonText: "Volver",
@@ -1088,6 +1113,8 @@ function POS() {
       conIsv,
       fechaVencimiento: dueDate,
       rtn: buyerRTN.trim() || selectedClient?.rtn || "",
+      consolidadoId: eleccionDelEnvio.tipo === "consolidado" ? eleccionDelEnvio.id : null,
+      pedidoBaseId: eleccionDelEnvio.tipo === "pedido" ? eleccionDelEnvio.id : null,
     }
 
     for (;;) {
@@ -1104,7 +1131,7 @@ function POS() {
 
         Swal.fire({
           icon: distinto ? "warning" : "success",
-          title: `Pedido ${enviado.numero} enviado`,
+          title: enviado.consolidado ? `Envío ${enviado.numero} agregado al pedido ${enviado.consolidado}` : `Pedido ${enviado.numero} enviado`,
           text: `Se descontó el inventario de ${enviado.origen}. ${enviado.destino} lo verá en su campanita y lo facturará.${
             distinto ? ` El servidor registró un total de ${formatMoney(enviado.total)}; la pantalla mostraba ${formatMoney(mostrado)}.` : ""
           }`,
@@ -1607,6 +1634,16 @@ function POS() {
                     <AvisoDeClientesDelDestino destino={destino} clientes={clientesDelDestino} esAdmin={isAdmin} />
                   )}
                 </div>
+
+                {esPedido && !sinServidor && destino && selectedClient?.id && (
+                  <PedidoDelEnvio
+                    eleccion={eleccionDelEnvio}
+                    onElegir={elegirPedidoDelEnvio}
+                    abiertos={pedidosAbiertos}
+                    conIsv={conIsv}
+                    destino={destino}
+                  />
+                )}
 
                 <div className="field pos-campo">
                   <label htmlFor="pos-rtn-del-comprador-opcional">
