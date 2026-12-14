@@ -8,9 +8,9 @@ import { cleanup, render, screen, fireEvent, waitFor } from "@testing-library/re
   pruebas-sql/anulacion-de-ventas.test.mjs.
 */
 
-vi.mock("../../lib/api/ventas", () => ({ anularVenta: vi.fn(), anularFacturaDePedido: vi.fn() }))
+vi.mock("../../lib/api/ventas", () => ({ anularVenta: vi.fn(), anularFacturaDePedido: vi.fn(), anularFacturaDeConsolidado: vi.fn() }))
 
-const { anularVenta, anularFacturaDePedido } = await import("../../lib/api/ventas")
+const { anularVenta, anularFacturaDePedido, anularFacturaDeConsolidado } = await import("../../lib/api/ventas")
 const { default: AnularVentaModal } = await import("./AnularVentaModal")
 
 const contado = {
@@ -180,5 +180,23 @@ describe("la factura de un pedido (etapa C3)", () => {
 
     expect(await screen.findByRole("alert")).toHaveTextContent("abonos registrados después de facturar")
     expect(onAnulada).not.toHaveBeenCalled()
+  })
+})
+
+describe("la factura de un pedido consolidado (0061)", () => {
+  const consolidada = { ...contado, id: "v-4", invoiceNumber: "VTA-000012", consolidadoId: "pco-1" }
+
+  it("se anula como la de un pedido, con la función de consolidados y todos sus envíos", async () => {
+    anularFacturaDeConsolidado.mockResolvedValue({ estado: "anulada", numero_factura: "VTA-000012", consolidado: "PCO-000001" })
+    const { onAnulada } = abrir({ venta: consolidada })
+
+    expect(screen.queryByRole("group", { name: /qué pasa con el dinero/i })).not.toBeInTheDocument()
+    fireEvent.change(motivo(), { target: { value: "El cliente devolvió todo" } })
+    fireEvent.click(screen.getByRole("button", { name: "Anular factura" }))
+
+    await waitFor(() => expect(onAnulada).toHaveBeenCalled())
+    expect(anularFacturaDeConsolidado).toHaveBeenCalledWith("v-4", { motivo: "El cliente devolvió todo", clave: "anular-v-4" })
+    expect(anularFacturaDePedido).not.toHaveBeenCalled()
+    expect(anularVenta).not.toHaveBeenCalled()
   })
 })

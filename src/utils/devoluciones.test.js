@@ -150,3 +150,47 @@ describe("el reembolso de lo que quedó a favor", () => {
     expect(leerReembolso(datos, { medio: "tarjeta", importe: "139", referencia: "AUT-1" }).datos).toEqual({ medio: "tarjeta", importe: 139, referencia: "AUT-1" })
   })
 })
+
+describe("devolución de una factura consolidada (0061, D8)", () => {
+  // El mismo producto llegó en dos envíos a precios distintos: se devuelve del renglón elegido, a su precio.
+  const consolidada = () =>
+    info({
+      productos: [
+        { producto_id: "p1", pedido_id: "e1", pedido: "PED-000001", origen: "Bodega", nombre: "Cargador", vendido: 2, devuelto: 0, disponible: 2, valor_unitario: 100 },
+        { producto_id: "p1", pedido_id: "e2", pedido: "PED-000002", origen: "Store", nombre: "Cargador", vendido: 2, devuelto: 0, disponible: 2, valor_unitario: 150 },
+      ],
+      dinero: { total: 500, neto: 500, medios: [{ medio: "efectivo", cobrado: 500, reembolsado: 0 }] },
+    })
+  const v = venta({
+    items: [
+      { productId: "p1", pedidoId: "e1", qty: 2, subtotal: 200 },
+      { productId: "p1", pedidoId: "e2", qty: 2, subtotal: 300 },
+    ],
+    subtotal: 500,
+    total: 500,
+  })
+
+  it("cada renglón es una fila propia que dice de qué envío y origen viene", () => {
+    const datos = consolidada()
+
+    expect(datos.productos.map((p) => [p.id, p.productoId, p.pedidoId, p.nombre])).toEqual([
+      ["p1|e1", "p1", "e1", "Cargador · PED-000001 (Bodega)"],
+      ["p1|e2", "p1", "e2", "Cargador · PED-000002 (Store)"],
+    ])
+  })
+
+  it("se envía el producto con su envío y se valora al precio de ese renglón", () => {
+    const datos = consolidada()
+    const { datos: enviar, cifras } = leerDevolucion(datos, v, formulario(datos, { "p1|e1": "0", "p1|e2": "1" }))
+
+    expect(enviar.productos).toEqual([{ producto_id: "p1", pedido_id: "e2", cantidad: 1, condicion: "buen_estado" }])
+    expect(cifras.valor).toBe(150)
+  })
+
+  it("una factura normal sigue enviando solo el producto", () => {
+    const datos = info()
+    const { datos: enviar } = leerDevolucion(datos, venta(), formulario(datos, { p1: "1" }))
+
+    expect(enviar.productos).toEqual([{ producto_id: "p1", cantidad: 1, condicion: "buen_estado" }])
+  })
+})
