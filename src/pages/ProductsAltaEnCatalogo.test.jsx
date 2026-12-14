@@ -72,7 +72,7 @@ async function llenarProducto() {
   escribir(/^nombre$/i, "Batería 5000 mAh")
   escribir(/^precio de venta$/i, "350")
   escribir(/^existencia inicial$/i, "12")
-  escribir(/^stock mínimo$/i, "3")
+  escribir(/^stock mínimo general$/i, "3")
 }
 
 async function crearCategoria(nombre, prefijo = null) {
@@ -121,7 +121,7 @@ describe("Products: nueva categoría y nueva marca como vendedor", () => {
     expect(screen.getByLabelText(/^nombre$/i)).toHaveValue("Batería 5000 mAh")
     expect(screen.getByLabelText(/^precio de venta$/i)).toHaveValue(350)
     expect(screen.getByLabelText(/^existencia inicial$/i)).toHaveValue(12)
-    expect(screen.getByLabelText(/^stock mínimo$/i)).toHaveValue(3)
+    expect(screen.getByLabelText(/^stock mínimo general$/i)).toHaveValue(3)
     expect(screen.getByLabelText(/^ubicación de la existencia$/i)).toHaveValue("bodega")
 
     await pulsar(/generar código/i)
