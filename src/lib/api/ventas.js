@@ -42,6 +42,8 @@ const aRenglonDeApp = (fila) => ({
   quantity: Number(fila.cantidad),
   price: Number(fila.precio),
   subtotal: Number(fila.subtotal),
+  // 0061: en una factura consolidada, el envío de donde salió el renglón.
+  pedidoId: fila.pedido_id || null,
   ...(fila.negociado_en
     ? {
         negociacion: {
@@ -159,6 +161,8 @@ export function aVentaDeApp(fila, empresa) {
     origin: fila.origen || "en_linea",
     // Factura de un pedido interubicación (0045): la mercadería salió de otra ubicación.
     pedidoId: fila.pedido_id || null,
+    // Factura de un pedido consolidado (0061): varios envíos, una factura.
+    consolidadoId: fila.consolidado_id || null,
     anulacion: aAnulacionDeApp(fila.anulaciones_venta),
     devoluciones: (fila.devoluciones_de_venta || []).map(aDevolucionDeApp).sort((a, b) => a.isoDate.localeCompare(b.isoDate)),
     regalias: (fila.regalias_venta || []).map(aRegaliaDeApp).sort((a, b) => a.name.localeCompare(b.name)),
@@ -520,6 +524,10 @@ export const anularVenta = (ventaId, { motivo, tratamientoDinero = null, clave =
 */
 export const anularFacturaDePedido = (ventaId, { motivo, clave }) =>
   llamarAnulacion("anular_factura_de_pedido", { p_venta_id: ventaId, p_motivo: motivo, p_clave_idempotencia: clave })
+
+// La de un pedido consolidado (0061): lo mismo para todos sus envíos a la vez.
+export const anularFacturaDeConsolidado = (ventaId, { motivo, clave }) =>
+  llamarAnulacion("anular_factura_de_consolidado", { p_venta_id: ventaId, p_motivo: motivo, p_clave_idempotencia: clave })
 
 /*
   Devoluciones después de facturar (0052, etapas C4 y C5). La base decide el

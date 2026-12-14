@@ -4,7 +4,7 @@ import ModalShell from "../forms/ModalShell"
 import { useBloqueoDeActualizacion } from "../../hooks/useBloqueoDeActualizacion"
 import FormField from "../forms/FormField"
 
-import { anularFacturaDePedido, anularVenta } from "../../lib/api/ventas"
+import { anularFacturaDeConsolidado, anularFacturaDePedido, anularVenta } from "../../lib/api/ventas"
 import { MOTIVO_MINIMO, TRATAMIENTOS_DEL_DINERO, mensajeDeRechazo } from "../../utils/anulacion"
 import { isCreditSale } from "../../utils/salesUtils"
 import { formatMoney } from "../../utils/format"
@@ -36,7 +36,9 @@ function AnularVentaModal({ venta, ubicacion, moneda = "L", razon = null, onCerr
 
   const credito = isCreditSale(venta)
   // La factura de un pedido (0051): la mercadería salió de otra ubicación y el dinero se cobró en el pedido.
-  const dePedido = Boolean(venta.pedidoId)
+  // La de un pedido consolidado (0061) se anula por su propia ruta, con todos sus envíos.
+  const dePedido = Boolean(venta.pedidoId || venta.consolidadoId)
+  const anularFactura = venta.consolidadoId ? anularFacturaDeConsolidado : anularFacturaDePedido
   const motivoValido = motivo.trim().length >= MOTIVO_MINIMO
 
   const confirmar = async () => {
@@ -48,7 +50,7 @@ function AnularVentaModal({ venta, ubicacion, moneda = "L", razon = null, onCerr
     try {
       const clave = `anular-${venta.id}`
       const respuesta = dePedido
-        ? await anularFacturaDePedido(venta.id, { motivo: motivo.trim(), clave })
+        ? await anularFactura(venta.id, { motivo: motivo.trim(), clave })
         : await anularVenta(venta.id, { motivo: motivo.trim(), tratamientoDinero: credito ? null : tratamiento, clave })
 
       await onAnulada?.(respuesta)

@@ -1367,3 +1367,605 @@ end $$;
 revoke execute on function public.facturar_consolidado(uuid, date) from public, anon;
 grant execute on function public.facturar_consolidado(uuid, date) to authenticated;
 
+-- ─────────────────────────────────────────────────────────
+-- CANCELAR Y ANULAR
+-- ─────────────────────────────────────────────────────────
+/*
+  D6: cancelar todo el consolidado es cancelar cada envío activo con cancelar_pedido(), el
+  mecanismo de siempre (permisos, liquidaciones por confirmar, recepción, reembolsos y
+  bitácora), en una sola transacción: si uno no se puede, no se cancela ninguno. Al quedar
+  sin envíos, el consolidado pasa solo a cancelado. p_envios lleva, por envío, la recepción
+  y los reembolsos opcionales: [{pedido_id, recepcion, reembolsos}].
+*/
+create or replace function public.cancelar_consolidado(
+  p_consolidado        uuid,
+  p_motivo             text,
+  p_envios             jsonb default '[]'::jsonb,
+  p_clave_idempotencia text default null
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_empresa uuid := public.empresa_del_usuario();
+  v_c       public.pedidos_consolidados;
+  v_p       record;
+  v_e       jsonb;
+begin
+  perform public.exigir_clave(p_clave_idempotencia);
+
+  if v_empresa is null then
+    raise exception 'Inicia sesión con un usuario activo para cancelar pedidos' using errcode = '42501';
+  end if;
+
+  if jsonb_typeof(coalesce(p_envios, '[]'::jsonb)) is distinct from 'array' then
+    raise exception 'Los datos de la cancelación no son válidos' using errcode = 'PC001';
+  end if;
+
+  select c.* into v_c from public.pedidos_consolidados c where c.id = p_consolidado and c.empresa_id = v_empresa;
+
+  if v_c.id is null then
+    raise exception 'El pedido consolidado no existe en tu empresa' using errcode = 'PC002';
+  end if;
+
+  if v_c.estado = 'cancelado' then
+    return public.detalle_de_consolidado(v_c.id) || jsonb_build_object('repetido', true);
+  end if;
+
+  if v_c.estado = 'facturado' then
+    raise exception 'El pedido consolidado % ya está facturado: se cancela con la anulación de su factura', v_c.numero using errcode = 'PC004';
+  end if;
+
+  for v_p in
+    select p.id, p.numero
+      from public.envios_de_consolidado e join public.pedidos_ubicacion p on p.id = e.pedido_id
+     where e.consolidado_id = v_c.id and e.activo
+     order by p.id
+  loop
+    v_e := (select x.value from jsonb_array_elements(coalesce(p_envios, '[]'::jsonb)) x where x.value->>'pedido_id' = v_p.id::text limit 1);
+
+    perform public.cancelar_pedido(
+      v_p.id, p_motivo,
+      case when jsonb_typeof(v_e->'recepcion') = 'object' then v_e->'recepcion' end,
+      coalesce(v_e->'reembolsos', '[]'::jsonb),
+      p_clave_idempotencia || '|' || v_p.numero
+    );
+  end loop;
+
+  select c.* into v_c from public.pedidos_consolidados c where c.id = p_consolidado;
+
+  if v_c.estado <> 'cancelado' then
+    raise exception 'El pedido consolidado % cambió mientras lo cancelabas: revísalo e inténtalo de nuevo', v_c.numero using errcode = 'PC008';
+  end if;
+
+  return public.detalle_de_consolidado(v_c.id) || jsonb_build_object('repetido', false);
+end $$;
+
+revoke execute on function public.cancelar_consolidado(uuid, text, jsonb, text) from public, anon;
+grant execute on function public.cancelar_consolidado(uuid, text, jsonb, text) to authenticated;
+
+/*
+  La anulación de la factura de un consolidado: las mismas reglas que
+  anular_factura_de_pedido() (0051), para todos sus envíos a la vez. La factura queda
+  anulada (con su registro), cada envío pasa a cancelado con lo que se le cobró como
+  dinero por devolver (se devuelve con los reembolsos de cada pedido) y el consolidado
+  queda cancelado. No mueve inventario: los productos vuelven con la recepción de cada
+  envío, como en la 0051.
+*/
+create or replace function public.anular_factura_de_consolidado(
+  p_venta_id           uuid,
+  p_motivo             text,
+  p_clave_idempotencia text default null
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_usuario   public.usuarios;
+  v_es_admin  boolean;
+  v_motivo    text := btrim(coalesce(p_motivo, ''));
+  v_venta     public.ventas;
+  v_c         public.pedidos_consolidados;
+  v_ids       uuid[];
+  v_id        uuid;
+  v_pedido    public.pedidos_ubicacion;
+  v_registro  public.anulaciones_venta;
+  v_bloqueo   text;
+  v_prima     numeric;
+  v_principal numeric;
+  v_cargo     numeric;
+  v_dinero    numeric := 0;
+  v_consolidado_id uuid;
+begin
+  perform public.exigir_clave(p_clave_idempotencia);
+
+  select u.* into v_usuario
+    from public.usuarios u
+   where u.auth_id = auth.uid() and u.activo and not u.debe_cambiar_contrasena
+   limit 1;
+
+  v_es_admin := coalesce(v_usuario.rol = 'admin', false);
+
+  if v_usuario.id is null or v_usuario.rol = 'contador'
+     or not (v_es_admin or (public.usuario_tiene_permiso('sales-history') and public.usuario_tiene_permiso('sales-void') and v_usuario.ubicacion_id is not null)) then
+    raise exception 'No tienes permiso para anular facturas' using errcode = '42501';
+  end if;
+
+  if char_length(v_motivo) not between 10 and 500 then
+    raise exception 'Escribe el motivo de la anulación (de 10 a 500 caracteres)' using errcode = 'AV001';
+  end if;
+
+  select v.consolidado_id into v_consolidado_id
+    from public.ventas v where v.id = p_venta_id and v.empresa_id = v_usuario.empresa_id;
+
+  if v_consolidado_id is null then
+    raise exception 'La factura no existe en tu empresa o no es de un pedido consolidado' using errcode = 'AV002';
+  end if;
+
+  -- Los envíos primero (con el candado de sus liquidaciones), en orden de id; después el consolidado y la factura.
+  select array_agg(p.id order by p.id) into v_ids from public.pedidos_ubicacion p where p.venta_id = p_venta_id;
+
+  if v_ids is null then
+    raise exception 'La factura no tiene envíos: no se puede anular con este procedimiento' using errcode = 'AV002';
+  end if;
+
+  foreach v_id in array v_ids loop
+    perform public.tomar_pedido(v_usuario.empresa_id, v_id);
+  end loop;
+
+  select c.* into v_c from public.pedidos_consolidados c where c.id = v_consolidado_id for update;
+  select v.* into v_venta from public.ventas v where v.id = p_venta_id for update;
+
+  if not v_es_admin and v_venta.ubicacion_id is distinct from v_usuario.ubicacion_id then
+    raise exception 'Solo puedes anular facturas de tu ubicación' using errcode = '42501';
+  end if;
+
+  if v_venta.estado = 'anulada' then
+    select a.* into v_registro from public.anulaciones_venta a where a.venta_id = v_venta.id;
+
+    return jsonb_build_object('estado', 'ya_anulada', 'venta_id', v_venta.id, 'numero_factura', v_venta.numero_factura,
+                              'consolidado_id', v_c.id, 'consolidado', v_c.numero, 'anulada_en', v_registro.anulada_en,
+                              'motivo', v_registro.motivo);
+  end if;
+
+  if exists (select 1 from public.anulaciones_venta a where a.empresa_id = v_usuario.empresa_id and a.clave_idempotencia = p_clave_idempotencia) then
+    raise exception 'La clave % ya se usó para anular otra venta', p_clave_idempotencia using errcode = 'AV009';
+  end if;
+
+  if not v_es_admin
+     and (v_venta.fecha at time zone 'America/Tegucigalpa')::date <> (now() at time zone 'America/Tegucigalpa')::date then
+    raise exception 'Solo puedes anular facturas del mismo día. Para una anterior, contacta con el administrador' using errcode = 'AV003';
+  end if;
+
+  if v_venta.es_fiscal or btrim(coalesce(v_venta.cai_emision, '')) <> '' then
+    raise exception 'Las facturas fiscales no se anulan con este procedimiento: falta definir su anulación o nota de crédito con el contador'
+      using errcode = 'AV004';
+  end if;
+
+  -- Lo abonado después de facturar no se revierte aquí (C5). Lo cobrado en los envíos, sí.
+  if exists (
+    select 1 from public.abonos a left join public.pagos g on g.id = a.pago_id
+     where a.venta_id = v_venta.id and (g.pedido_id is null or not (g.pedido_id = any (v_ids)))
+  ) then
+    raise exception 'Esta factura tiene abonos registrados después de facturar y no puede anularse con este procedimiento: queda para los ajustes de crédito. Contacta con el administrador'
+      using errcode = 'AV005';
+  end if;
+
+  foreach v_id in array v_ids loop
+    select p.* into v_pedido from public.pedidos_ubicacion p where p.id = v_id;
+
+    if v_pedido.estado <> 'facturado' then
+      raise exception 'El envío % está %: solo se anula la factura de envíos facturados', v_pedido.numero, v_pedido.estado using errcode = 'PI012';
+    end if;
+
+    v_bloqueo := public.liquidaciones_por_confirmar_del_pedido(v_id);
+
+    if v_bloqueo is not null then
+      raise exception 'El efectivo del envío % está en la liquidación %. Mientras no se confirme o se rechace en Liquidaciones, la factura no se anula', v_pedido.numero, v_bloqueo
+        using errcode = 'PI013';
+    end if;
+  end loop;
+
+  select coalesce(sum(a.monto), 0) into v_prima from public.abonos a where a.venta_id = v_venta.id;
+
+  insert into public.anulaciones_venta (
+    empresa_id, venta_id, numero_documento, estado_anterior, forma_pago, total, saldo_cancelado,
+    ubicacion_venta, usuario_id, usuario_nombre, usuario_rol, ubicacion_usuario, motivo, tratamiento_dinero, clave_idempotencia
+  ) values (
+    v_usuario.empresa_id, v_venta.id, v_venta.numero_factura, v_venta.estado, v_venta.forma_pago, v_venta.total,
+    case when v_venta.forma_pago = 'credito' then greatest(v_venta.total - v_prima, 0) else 0 end,
+    v_venta.ubicacion_id, v_usuario.id, v_usuario.nombre, v_usuario.rol, v_usuario.ubicacion_id, v_motivo, 'pedido', p_clave_idempotencia
+  )
+  returning * into v_registro;
+
+  update public.ventas set estado = 'anulada' where id = v_venta.id;
+
+  foreach v_id in array v_ids loop
+    select p.* into v_pedido from public.pedidos_ubicacion p where p.id = v_id;
+    select coalesce(sum(d.monto), 0), coalesce(sum(d.cargo), 0) into v_principal, v_cargo from public.dinero_a_devolver(v_id) d;
+    v_dinero := v_dinero + v_principal + v_cargo;
+
+    insert into public.cancelaciones_de_pedido (
+      empresa_id, pedido_id, estado_anterior, motivo, usuario_id, usuario_nombre, ubicacion_usuario,
+      principal_recibido, cargo_recibido, clave_idempotencia, huella
+    ) values (
+      v_usuario.empresa_id, v_id, 'facturado', v_motivo, v_usuario.id, v_usuario.nombre, v_usuario.ubicacion_id,
+      v_principal, v_cargo, p_clave_idempotencia || '|' || v_pedido.numero, concat_ws('|', 'anular_factura', v_venta.id::text, v_motivo)
+    );
+
+    update public.pedidos_ubicacion set estado = 'cancelado' where id = v_id;
+
+    insert into public.eventos_de_pedido (empresa_id, pedido_id, tipo, usuario_id, usuario_nombre, ubicacion_usuario, motivo, detalle)
+    values (
+      v_usuario.empresa_id, v_id, 'cancelado', v_usuario.id, v_usuario.nombre, v_usuario.ubicacion_id, v_motivo,
+      jsonb_build_object('estado_anterior', 'facturado', 'venta_id', v_venta.id, 'numero_factura', v_venta.numero_factura,
+                         'consolidado_id', v_c.id, 'consolidado', v_c.numero,
+                         'principal_recibido', v_principal, 'cargo_recibido', v_cargo)
+    );
+  end loop;
+
+  update public.pedidos_consolidados set estado = 'cancelado', cancelado_en = now() where id = v_c.id;
+
+  return jsonb_build_object(
+    'estado', 'anulada', 'venta_id', v_venta.id, 'numero_factura', v_venta.numero_factura,
+    'consolidado_id', v_c.id, 'consolidado', v_c.numero, 'anulacion_id', v_registro.id, 'anulada_en', v_registro.anulada_en,
+    'saldo_cancelado', v_registro.saldo_cancelado, 'dinero_por_devolver', v_dinero
+  );
+end $$;
+
+revoke execute on function public.anular_factura_de_consolidado(uuid, text, text) from public, anon;
+grant execute on function public.anular_factura_de_consolidado(uuid, text, text) to authenticated;
+
+
+-- ─────────────────────────────────────────────────────────
+-- DEVOLUCIONES DE UNA FACTURA CONSOLIDADA (D8)
+-- ─────────────────────────────────────────────────────────
+/*
+  Los renglones de una venta por producto y envío, con lo vendido, lo devuelto y lo que
+  queda. En una venta normal el envío es null y las cifras son las de
+  productos_de_la_venta().
+*/
+create or replace function public.renglones_de_la_venta(p_venta uuid)
+returns table (producto_id uuid, pedido_id uuid, nombre text, vendido integer, subtotal numeric, devuelto integer, disponible integer)
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select d.producto_id, d.pedido_id, max(d.nombre), sum(d.cantidad)::integer, sum(d.subtotal),
+         coalesce(max(r.devuelto), 0)::integer, (sum(d.cantidad) - coalesce(max(r.devuelto), 0))::integer
+    from public.detalle_venta d
+    left join lateral (
+      select sum(x.cantidad) as devuelto
+        from public.devolucion_venta_detalle x
+        join public.devoluciones_de_venta k on k.id = x.devolucion_id
+       where k.venta_id = p_venta and x.producto_id = d.producto_id and x.pedido_id is not distinct from d.pedido_id
+    ) r on true
+   where d.venta_id = p_venta and d.producto_id is not null
+   group by d.producto_id, d.pedido_id
+$$;
+
+revoke execute on function public.renglones_de_la_venta(uuid) from public, anon, authenticated;
+
+/*
+  Los productos de una devolución de factura consolidada, cada uno con su envío. Si el
+  producto viene de un solo envío, se toma ese; si viene de varios, hay que indicarlo
+  (DV007): la devolución se valora al precio exacto de ese renglón, nunca a un promedio.
+*/
+create or replace function public.productos_con_su_envio(p_venta uuid, p_productos jsonb)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  v_e      jsonb;
+  v_lista  jsonb := '[]'::jsonb;
+  v_envios uuid[];
+  v_nombre text;
+begin
+  for v_e in select x.value from jsonb_array_elements(p_productos) x loop
+    select array_agg(r.pedido_id order by r.pedido_id), max(r.nombre) into v_envios, v_nombre
+      from public.renglones_de_la_venta(p_venta) r
+     where r.producto_id = (v_e->>'producto_id')::uuid;
+
+    if coalesce(v_e->>'pedido_id', '') <> '' then
+      if v_e->>'pedido_id' !~ '^[0-9a-fA-F-]{36}$' or not ((v_e->>'pedido_id')::uuid = any (coalesce(v_envios, array[]::uuid[]))) then
+        raise exception 'Un producto no es de esta venta o se devuelve más de lo que queda por devolver' using errcode = 'DV005';
+      end if;
+    elsif coalesce(array_length(v_envios, 1), 0) = 1 then
+      v_e := v_e || jsonb_build_object('pedido_id', v_envios[1]);
+    elsif coalesce(array_length(v_envios, 1), 0) > 1 then
+      raise exception 'El producto «%» viene de más de un envío: indica de cuál se devuelve (si no ves la opción, actualiza la aplicación)', v_nombre
+        using errcode = 'DV007';
+    end if;
+
+    v_lista := v_lista || jsonb_build_array(v_e);
+  end loop;
+
+  return v_lista;
+end $$;
+
+revoke execute on function public.productos_con_su_envio(uuid, jsonb) from public, anon, authenticated;
+
+
+/*
+  registrar_devolucion_de_venta() (0058) igual que antes para toda venta sin consolidado.
+  En una consolidada, cada producto lleva su envío y se valora a su renglón.
+*/
+create or replace function public.registrar_devolucion_de_venta(
+  p_venta              uuid,
+  p_motivo             text,
+  p_productos          jsonb,
+  p_ubicacion          uuid default null,
+  p_clave_idempotencia text default null
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_venta    ventas;
+  v_usuario  usuarios;
+  v_motivo   text := btrim(coalesce(p_motivo, ''));
+  v_huella   text;
+  v_previa   devoluciones_de_venta;
+  v_registro devoluciones_de_venta;
+  v_recibe   uuid;
+  v_lineas   jsonb;
+  v_linea    jsonb;
+  v_valor    numeric(12,2);
+  v_cargo    numeric(12,2) := 0;
+  v_ajuste   numeric(12,2) := 0;
+  v_saldo    numeric(12,2);
+  v_deuda    numeric(12,2);
+  v_pago     uuid;
+  v_envios   jsonb;
+begin
+  perform exigir_clave(p_clave_idempotencia);
+
+  if char_length(v_motivo) not between 5 and 500
+     or jsonb_typeof(p_productos) is distinct from 'array' or jsonb_array_length(p_productos) = 0 then
+    raise exception 'Escribe el motivo (de 5 a 500 caracteres) e indica los productos devueltos' using errcode = 'DV001';
+  end if;
+
+  v_venta := tomar_venta_para_devolver(p_venta);
+  v_huella := concat_ws('|', 'devolver', p_venta::text, v_motivo, p_productos::text, coalesce(p_ubicacion::text, '-'));
+
+  select d.* into v_previa from devoluciones_de_venta d where d.empresa_id = v_venta.empresa_id and d.clave_idempotencia = p_clave_idempotencia;
+
+  if found then
+    if v_previa.huella <> v_huella then
+      raise exception 'La clave % ya se usó para otra devolución', p_clave_idempotencia using errcode = 'DV006';
+    end if;
+
+    return to_jsonb(v_previa) - 'huella' - 'clave_idempotencia' || jsonb_build_object('repetido', true);
+  end if;
+
+  v_usuario := quien_devuelve(v_venta);
+  v_recibe := case when v_usuario.rol = 'admin' then coalesce(p_ubicacion, v_venta.ubicacion_id) else v_usuario.ubicacion_id end;
+
+  if p_ubicacion is not null and p_ubicacion is distinct from v_recibe then
+    raise exception 'Solo recibes devoluciones en tu ubicación' using errcode = '42501';
+  end if;
+
+  if v_recibe is null or not exists (select 1 from ubicaciones u where u.id = v_recibe and u.empresa_id = v_venta.empresa_id and u.activa) then
+    raise exception 'Elige una ubicación activa donde se recibieron los productos' using errcode = 'DV001';
+  end if;
+
+  if exists (
+    select 1 from jsonb_array_elements(p_productos) e
+     where coalesce(e->>'cantidad', '') !~ '^[1-9][0-9]{0,5}$' or coalesce(e->>'condicion', '') not in ('buen_estado', 'danado')
+        or coalesce(e->>'producto_id', '') !~ '^[0-9a-fA-F-]{36}$'
+  ) then
+    raise exception 'Cada producto lleva una cantidad entera mayor que cero y su estado (buen_estado o danado)' using errcode = 'DV001';
+  end if;
+
+  /*
+    Las líneas, agrupadas por producto y estado, con su valor: su parte del
+    subtotal más su ISV (la proporción total/subtotal de la factura). `queda`
+    es lo que seguiría por devolver de ese producto después de esta.
+  */
+  if v_venta.consolidado_id is null then
+    select jsonb_agg(to_jsonb(z) order by z.producto_id, z.condicion)
+      into v_lineas
+      from (
+        select l.producto_id, l.condicion, l.cantidad,
+               round(p.subtotal * l.cantidad / p.vendido * case when v_venta.subtotal > 0 then v_venta.total / v_venta.subtotal else 1 end, 2) as valor,
+               p.disponible - sum(l.cantidad) over (partition by l.producto_id) as queda
+          from (
+            select (e->>'producto_id')::uuid as producto_id, e->>'condicion' as condicion, sum((e->>'cantidad')::integer) as cantidad
+              from jsonb_array_elements(p_productos) e
+             group by 1, 2
+          ) l
+          left join productos_de_la_venta(v_venta.id) p on p.producto_id = l.producto_id
+      ) z;
+  else
+    -- 0061 (D8): por producto, envío y estado, al precio exacto de su renglón.
+    v_envios := productos_con_su_envio(v_venta.id, p_productos);
+
+    select jsonb_agg(to_jsonb(z) order by z.producto_id, z.pedido_id, z.condicion)
+      into v_lineas
+      from (
+        select l.producto_id, l.pedido_id, l.condicion, l.cantidad,
+               round(r.subtotal * l.cantidad / r.vendido * case when v_venta.subtotal > 0 then v_venta.total / v_venta.subtotal else 1 end, 2) as valor,
+               r.disponible - sum(l.cantidad) over (partition by l.producto_id, l.pedido_id) as queda
+          from (
+            select (e->>'producto_id')::uuid as producto_id, (e->>'pedido_id')::uuid as pedido_id, e->>'condicion' as condicion,
+                   sum((e->>'cantidad')::integer) as cantidad
+              from jsonb_array_elements(v_envios) e
+             group by 1, 2, 3
+          ) l
+          left join renglones_de_la_venta(v_venta.id) r on r.producto_id = l.producto_id and r.pedido_id is not distinct from l.pedido_id
+      ) z;
+  end if;
+
+  if exists (select 1 from jsonb_array_elements(v_lineas) x where x->>'valor' is null or (x->>'queda')::integer < 0) then
+    raise exception 'Un producto no es de esta venta o se devuelve más de lo que queda por devolver' using errcode = 'DV005';
+  end if;
+
+  v_valor := (select sum((x->>'valor')::numeric) from jsonb_array_elements(v_lineas) x);
+
+  -- Si con esto vuelve todo, esta devolución cierra el céntimo (en su última línea) y devuelve el cargo.
+  if not exists (
+    select 1 from productos_de_la_venta(v_venta.id) p
+     where p.disponible > coalesce((select sum((x->>'cantidad')::integer) from jsonb_array_elements(v_lineas) x
+                                     where (x->>'producto_id')::uuid = p.producto_id), 0)
+  ) then
+    v_cargo := v_venta.cargo_por_medio;
+    v_lineas := jsonb_set(v_lineas, array[(jsonb_array_length(v_lineas) - 1)::text, 'valor'],
+                  to_jsonb((v_lineas->-1->>'valor')::numeric
+                           + v_venta.total - coalesce((select sum(d.valor) from devoluciones_de_venta d where d.venta_id = v_venta.id), 0) - v_valor));
+    v_valor := v_venta.total - coalesce((select sum(d.valor) from devoluciones_de_venta d where d.venta_id = v_venta.id), 0);
+  end if;
+
+  -- El crédito: primero rebaja el saldo de esta factura; lo que sobre queda a favor del cliente.
+  if v_venta.forma_pago = 'credito' then
+    v_saldo := greatest(round(v_venta.total - coalesce((select sum(a.monto) from abonos a where a.venta_id = v_venta.id), 0), 2), 0);
+    v_ajuste := least(v_valor + v_cargo, v_saldo);
+  end if;
+
+  insert into devoluciones_de_venta (
+    empresa_id, venta_id, motivo, valor, cargo, ajuste_credito, a_favor, ubicacion_id,
+    usuario_id, usuario_nombre, usuario_rol, clave_idempotencia, huella
+  ) values (
+    v_venta.empresa_id, v_venta.id, v_motivo, v_valor, v_cargo, v_ajuste, v_valor + v_cargo - v_ajuste, v_recibe,
+    v_usuario.id, v_usuario.nombre, v_usuario.rol, p_clave_idempotencia, v_huella
+  )
+  returning * into v_registro;
+
+  for v_linea in select x from jsonb_array_elements(v_lineas) x loop
+    insert into devolucion_venta_detalle (empresa_id, devolucion_id, producto_id, cantidad, condicion, valor, pedido_id)
+    values (v_venta.empresa_id, v_registro.id, (v_linea->>'producto_id')::uuid, (v_linea->>'cantidad')::integer,
+            v_linea->>'condicion', (v_linea->>'valor')::numeric, nullif(v_linea->>'pedido_id', '')::uuid);
+
+    -- Solo lo bueno suma, y solo donde se recibió.
+    if v_linea->>'condicion' = 'buen_estado' then
+      insert into inventario_ubicacion (empresa_id, ubicacion_id, producto_id, cantidad)
+      values (v_venta.empresa_id, v_recibe, (v_linea->>'producto_id')::uuid, 0)
+      on conflict (ubicacion_id, producto_id) do nothing;
+
+      update inventario_ubicacion set cantidad = cantidad + (v_linea->>'cantidad')::integer, actualizado_en = now()
+       where ubicacion_id = v_recibe and producto_id = (v_linea->>'producto_id')::uuid;
+
+      insert into movimientos_inventario (empresa_id, producto_id, usuario_id, venta_id, ubicacion_id, tipo, cantidad, motivo, devolucion_venta_id)
+      values (v_venta.empresa_id, (v_linea->>'producto_id')::uuid, v_usuario.id, v_venta.id, v_recibe, 'devolucion',
+              (v_linea->>'cantidad')::integer, 'Devolución de ' || v_venta.numero_factura || ': ' || v_motivo, v_registro.id);
+    end if;
+  end loop;
+
+  -- El ajuste: un pago «ajuste» (no es dinero) y su abono a esta factura, nunca a otra.
+  if v_ajuste > 0 then
+    select coalesce(sum(greatest(round(x.total - coalesce((select sum(a.monto) from abonos a where a.venta_id = x.id), 0), 2), 0)), 0)
+      into v_deuda
+      from ventas x
+     where x.empresa_id = v_venta.empresa_id and x.cliente_id = v_venta.cliente_id and x.forma_pago = 'credito' and x.estado <> 'anulada';
+
+    -- 0058: la deuda de la cuenta incluye lo pendiente de los saldos iniciales vigentes del
+    -- cliente, en todas sus ubicaciones como las facturas. Solo se lee: el ajuste va a esta
+    -- factura y nunca a un saldo inicial.
+    v_deuda := v_deuda + coalesce((
+      select sum(greatest(round(s.monto - coalesce((select sum(b.monto) from public.abonos_saldo_inicial b where b.saldo_inicial_id = s.id), 0), 2), 0))
+        from public.saldos_iniciales_cliente s
+       where s.empresa_id = v_venta.empresa_id and s.cliente_id = v_venta.cliente_id and s.estado = 'vigente'), 0);
+
+    insert into pagos (empresa_id, cliente_id, usuario_id, ubicacion_id, monto, saldo_anterior, saldo_posterior, nota, clave_idempotencia, estado)
+    values (v_venta.empresa_id, v_venta.cliente_id, v_usuario.id, v_venta.ubicacion_id, v_ajuste, v_deuda, v_deuda - v_ajuste,
+            'Ajuste por devolución de ' || v_venta.numero_factura, p_clave_idempotencia || '|ajuste', 'ajuste')
+    returning id into v_pago;
+
+    insert into abonos (empresa_id, venta_id, usuario_id, monto, nota, pago_id, saldo_anterior, saldo_posterior, devolucion_id)
+    values (v_venta.empresa_id, v_venta.id, v_usuario.id, v_ajuste, 'Ajuste por devolución', v_pago, v_saldo, v_saldo - v_ajuste, v_registro.id);
+
+    if v_saldo - v_ajuste <= 0 then
+      update ventas set estado = 'pagada' where id = v_venta.id;
+    end if;
+  end if;
+
+  return to_jsonb(v_registro) - 'huella' - 'clave_idempotencia' || jsonb_build_object('repetido', false);
+end $$;
+
+
+-- devolucion_de_venta() (0052): en una consolidada, los productos por renglón (D8).
+create or replace function public.devolucion_de_venta(p_venta uuid)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  v_venta  public.ventas;
+  v_admin  boolean := coalesce(public.usuario_es_admin(), false);
+  v_aqui   uuid := public.ubicacion_del_usuario();
+  v_puede  boolean;
+begin
+  select v.* into v_venta from public.ventas v where v.id = p_venta and v.empresa_id = public.empresa_del_usuario();
+
+  if v_venta.id is null
+     or not (v_admin or v_venta.ubicacion_id = v_aqui or (public.usuario_es_contador() and public.usuario_tiene_permiso('sales-history'))) then
+    raise exception 'La venta no existe en tu empresa' using errcode = 'DV002';
+  end if;
+
+  v_puede := not coalesce(public.usuario_es_contador(), false)
+             and (v_admin or (public.usuario_tiene_permiso('sales-return') and v_venta.ubicacion_id = v_aqui));
+
+  return jsonb_build_object(
+    'puede_registrar', v_puede and v_venta.estado <> 'anulada' and not v_venta.es_fiscal and btrim(coalesce(v_venta.cai_emision, '')) = '',
+    'bloqueo', case
+      when v_venta.estado = 'anulada' then 'La venta está anulada.'
+      when v_venta.es_fiscal or btrim(coalesce(v_venta.cai_emision, '')) <> '' then 'Las facturas fiscales no admiten devoluciones todavía: falta definir la nota de crédito con el contador.'
+    end,
+    'puede_reembolsar_electronico', v_puede and v_admin,
+    'productos', case when v_venta.consolidado_id is null then coalesce((
+      select jsonb_agg(jsonb_build_object(
+               'producto_id', p.producto_id, 'nombre', p.nombre, 'vendido', p.vendido, 'devuelto', p.devuelto, 'disponible', p.disponible,
+               'valor_unitario', round(p.subtotal / p.vendido * case when v_venta.subtotal > 0 then v_venta.total / v_venta.subtotal else 1 end, 2))
+             order by p.nombre)
+        from public.productos_de_la_venta(v_venta.id) p
+    ), '[]'::jsonb) else coalesce((
+      -- 0061 (D8): un renglón por producto y envío, con su origen y su precio.
+      select jsonb_agg(jsonb_build_object(
+               'producto_id', r.producto_id, 'pedido_id', r.pedido_id, 'pedido', pe.numero, 'origen', o.nombre,
+               'nombre', r.nombre, 'vendido', r.vendido, 'devuelto', r.devuelto, 'disponible', r.disponible,
+               'valor_unitario', round(r.subtotal / r.vendido * case when v_venta.subtotal > 0 then v_venta.total / v_venta.subtotal else 1 end, 2))
+             order by r.nombre, pe.correlativo)
+        from public.renglones_de_la_venta(v_venta.id) r
+        left join public.pedidos_ubicacion pe on pe.id = r.pedido_id
+        left join public.ubicaciones o on o.id = pe.origen_id
+    ), '[]'::jsonb) end,
+    'consolidado', (select c.numero from public.pedidos_consolidados c where c.id = v_venta.consolidado_id),
+    'dinero', public.dinero_de_la_venta(v_venta.id),
+    'devoluciones', coalesce((
+      select jsonb_agg(jsonb_build_object(
+               'fecha', d.devuelto_en, 'motivo', d.motivo, 'usuario', d.usuario_nombre, 'ubicacion', u.nombre,
+               'valor', d.valor, 'cargo', d.cargo, 'ajuste_credito', d.ajuste_credito, 'a_favor', d.a_favor,
+               'productos', (select jsonb_agg(jsonb_build_object('nombre', pr.nombre, 'cantidad', x.cantidad, 'condicion', x.condicion, 'valor', x.valor,
+                                                                   'pedido', (select pe.numero from public.pedidos_ubicacion pe where pe.id = x.pedido_id))
+                                          order by pr.nombre)
+                               from public.devolucion_venta_detalle x join public.productos pr on pr.id = x.producto_id
+                              where x.devolucion_id = d.id))
+             order by d.devuelto_en)
+        from public.devoluciones_de_venta d join public.ubicaciones u on u.id = d.ubicacion_id
+       where d.venta_id = v_venta.id
+    ), '[]'::jsonb),
+    'reembolsos', coalesce((
+      select jsonb_agg(jsonb_build_object('fecha', r.reembolsado_en, 'medio', r.medio, 'importe', r.importe, 'ubicacion', u.nombre,
+                                          'referencia', r.referencia, 'usuario', r.usuario_nombre) order by r.reembolsado_en)
+        from public.reembolsos_de_venta r left join public.ubicaciones u on u.id = r.ubicacion_id
+       where r.venta_id = v_venta.id
+    ), '[]'::jsonb),
+    'ubicaciones_para_recibir', case when v_puede then coalesce((
+      select jsonb_agg(jsonb_build_object('id', u.id, 'nombre', u.nombre) order by u.id <> v_venta.ubicacion_id, u.nombre)
+        from public.ubicaciones u
+       where u.empresa_id = v_venta.empresa_id and u.activa and (v_admin or u.id = v_aqui)
+    ), '[]'::jsonb) else '[]'::jsonb end
+  );
+end $$;
+
