@@ -324,7 +324,7 @@ function Products() {
       recargarCostos()
       Swal.fire({ icon: "success", title: form.id ? "Producto actualizado" : "Producto agregado" })
     } catch (e) {
-      if (e.motivo === "codigo-no-disponible" && e.sugerido) ofrecerElSiguiente(e)
+      if (e.motivo === "codigo-no-disponible" && e.sugerido) await ofrecerElSiguiente(e)
       else Swal.fire({ icon: "error", title: "No se pudo guardar", text: e.message })
     } finally {
       enviando.current = false
