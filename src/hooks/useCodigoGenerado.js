@@ -50,6 +50,20 @@ export function useCodigoGenerado({ abierto, esNuevo }) {
     Al abrir el formulario: sin sugerencia y, si es un producto nuevo, con su clave de
     alta. La clave es del formulario, no del intento: un reintento la repite.
   */
+  /*
+    El catálogo otra vez, después de crear una categoría o una marca (0063) o de que la
+    base dijera que ya existía. Devuelve el nuevo para decidir con él; si falla, se
+    queda el que había.
+  */
+  const recargar = async () => {
+    const datos = await traerCatalogoDeCodigos()
+    const nuevo = { ...datos, error: "", cargado: true }
+
+    setCatalogo(nuevo)
+
+    return nuevo
+  }
+
   const reiniciar = (nuevo) => {
     setSugerencia(null)
     clave.current = nuevo ? crypto.randomUUID() : null
@@ -97,6 +111,6 @@ export function useCodigoGenerado({ abierto, esNuevo }) {
     return { clave: clave.current, categoriaId: sugerencia.categoriaId, marcaId: sugerencia.marcaId }
   }
 
-  return { catalogo, sugerencia, generando, reiniciar, generar, aceptar, codigoTrasCambio, automatico }
+  return { catalogo, sugerencia, generando, recargar, reiniciar, generar, aceptar, codigoTrasCambio, automatico }
 }
 

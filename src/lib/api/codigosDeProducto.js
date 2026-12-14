@@ -25,13 +25,15 @@ const MOTIVOS = {
 }
 
 export class ErrorDeCodigo extends Error {
-  constructor(mensaje, motivo, sugerido = null) {
+  constructor(mensaje, motivo, { sugerido = null, campo = null } = {}) {
     super(mensaje)
 
     this.name = "ErrorDeCodigo"
     this.motivo = motivo
     // Con SK004, el código que ahora sí es el siguiente.
     this.sugerido = sugerido
+    // Con SK009 de las altas (0063), qué se repite: nombre, prefijo, bloque o abreviatura.
+    this.campo = campo
   }
 }
 
@@ -43,11 +45,10 @@ function rechazo(error, queHacia) {
   const motivo = MOTIVOS[error.code]
 
   if (motivo) {
-    return new ErrorDeCodigo(
-      motivo === "sin-permiso" ? `No tienes permiso para ${queHacia}.` : error.message,
-      motivo,
-      error.code === "SK004" ? error.details || null : null
-    )
+    return new ErrorDeCodigo(motivo === "sin-permiso" ? `No tienes permiso para ${queHacia}.` : error.message, motivo, {
+      sugerido: error.code === "SK004" ? error.details || null : null,
+      campo: error.code === "SK009" ? error.details || null : null,
+    })
   }
 
   console.error(`No se pudo ${queHacia}:`, error)
@@ -141,6 +142,22 @@ export function guardarMarca({ id = null, name, abbreviation, active = true }) {
     { p_id: id, p_nombre: name, p_abreviatura: abbreviation, p_activa: active },
     "guardar la marca"
   )
+}
+
+/*
+  Las altas desde el formulario de producto (0063), para quien tiene «products». Solo
+  crean: no cambian ni reactivan nada. La base elige el bloque de la categoría.
+*/
+export async function crearCategoria({ name, prefix }) {
+  const data = await llamar("crear_categoria_de_producto", { p_nombre: name, p_prefijo: prefix }, "crear la categoría")
+
+  return { id: data.id, name: data.nombre, prefix: data.prefijo, block: data.bloque, from: data.rango_desde, to: data.rango_hasta }
+}
+
+export async function crearMarca({ name, abbreviation }) {
+  const data = await llamar("crear_marca_de_producto", { p_nombre: name, p_abreviatura: abbreviation }, "crear la marca")
+
+  return { id: data.id, name: data.nombre, abbreviation: data.abreviatura }
 }
 
 // La marca del producto no viene en la vista del inventario: se pide al editarlo.
