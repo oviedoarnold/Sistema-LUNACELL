@@ -194,12 +194,28 @@ describe("0035: nadie más recibe el costo, por ningún camino de la API", () =>
       `select p.proname, a.nombre
          from pg_proc p
          join pg_namespace n on n.oid = p.pronamespace
-         cross join lateral unnest(coalesce(p.proargnames, '{}')) as a(nombre)
+         cross join lateral unnest(coalesce(p.proargnames, '{}'), p.proargmodes::text[]) as a(nombre, modo)
         where n.nspname = 'public'
           and a.nombre ~* '(costo|margen|utilidad|ganancia)'
+          and coalesce(a.modo, 'i') in ('o', 'b', 't')
           and p.proname not in ('costos_de_productos', 'reporte_de_regalias')`
     )
     expect(salidas.rows).toEqual([])
+
+    /*
+      Con ese nombre, como entrada, solo el costo del alta con código (0062): lo guarda solo
+      el administrador y la función no lo devuelve (codigos-sku.test.mjs).
+    */
+    const entradas = await db.query(
+      `select p.proname || '.' || a.nombre as argumento, pg_get_function_result(p.oid) as respuesta
+         from pg_proc p
+         cross join lateral unnest(coalesce(p.proargnames, '{}'), p.proargmodes::text[]) as a(nombre, modo)
+        where p.pronamespace = 'public'::regnamespace
+          and a.nombre ~* '(costo|margen|utilidad|ganancia)'
+          and coalesce(a.modo, 'i') not in ('o', 'b', 't')
+          and p.proname not in ('costos_de_productos', 'reporte_de_regalias')`
+    )
+    expect(entradas.rows).toEqual([{ argumento: "crear_producto_con_codigo.p_costo", respuesta: "jsonb" }])
     expect(
       (await db.query(`select array_agg(a.nombre order by a.nombre) as columnas from pg_proc p
                         cross join lateral unnest(p.proargnames) as a(nombre)
