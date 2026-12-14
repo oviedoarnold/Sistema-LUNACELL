@@ -29,13 +29,16 @@ import { traerCostosDeProductos } from "../lib/api/catalogos"
 import FormField from "../components/forms/FormField"
 import ModalShell from "../components/forms/ModalShell"
 import { CAMPO_DE_CANTIDAD, CAMPO_DE_IMPORTE } from "../utils/camposNumericos"
+import { traerMarcaDeProducto } from "../lib/api/codigosDeProducto"
+import { CampoDeCodigo, OpcionesDeCategoria, SelectorDeMarca } from "../components/productos/CodigoDeProducto"
+import { categoriaDelCatalogo, useCodigoGenerado } from "../hooks/useCodigoGenerado"
 
 /*
   Sin costPrice a propósito: el formulario solo lo lleva cuando quien
   edita es administrador y los costos se cargaron. Sin él, guardar no toca
   el costo (ver aProductoDeBase).
 */
-const emptyForm = { id: null, code: "", name: "", category: "", price: "", stock: "", minStock: 5, supplierId: "", imageUrl: "" }
+const emptyForm = { id: null, code: "", name: "", category: "", brandId: "", price: "", stock: "", minStock: 5, supplierId: "", imageUrl: "" }
 
 /*
   Los costos son confidenciales: solo los pide el administrador, y la base
@@ -191,6 +194,8 @@ function Products() {
   // formulario no debe dejar archivos sueltos en el almacenamiento.
   const [imagenElegida, setImagenElegida] = useState(null)
 
+  const codigo = useCodigoGenerado({ abierto: modalOpen, esNuevo: !form.id })
+
   const filtered = useMemo(() => {
     return products.filter((p) => [p.name, p.category, p.code].some((v) => coincideBusqueda(v, search)))
   }, [products, search])
@@ -230,7 +235,7 @@ function Products() {
     return fila ? fila.quantity : null
   }, [existencias, form.id, ubicacionId])
 
-  const openNew = () => { setForm(conCostos ? { ...emptyForm, costPrice: "" } : emptyForm); setUbicacionId(ubicacionPorOmision()); setImagenElegida(null); setModalOpen(true) }
+  const openNew = () => { setForm(conCostos ? { ...emptyForm, costPrice: "" } : emptyForm); setUbicacionId(ubicacionPorOmision()); setImagenElegida(null); codigo.reiniciar(true); setModalOpen(true) }
 
   /*
     Al editar, el campo de existencia arranca vacío: vacío es «no cambiar».
@@ -239,11 +244,45 @@ function Products() {
     haber ventas.
   */
   const openEdit = (p) => {
-    setForm({ ...emptyForm, ...p, stock: "", ...(conCostos ? { costPrice: costos[p.id] ?? 0 } : {}) })
+    // La marca llega aparte (no está en la vista): mientras no llega, guardar no la toca.
+    setForm({ ...emptyForm, ...p, brandId: undefined, stock: "", ...(conCostos ? { costPrice: costos[p.id] ?? 0 } : {}) })
     setUbicacionId(ubicacionPorOmision())
     setImagenElegida(null)
+    codigo.reiniciar(false)
     setModalOpen(true)
     recargarExistencias()
+    traerMarcaDeProducto(p.id).then(
+      (marca) => setForm((actual) => (actual.id === p.id ? { ...actual, brandId: marca } : actual)),
+      (error) => console.error("No se pudo cargar la marca:", error)
+    )
+  }
+
+  // Cambiar la categoría o la marca retira el código generado; uno manual se queda.
+  const cambiarParaElCodigo = (campo, valor) =>
+    setForm({ ...form, [campo]: valor, code: codigo.codigoTrasCambio(form.code) })
+
+  const generarCodigo = async (pedido) => {
+    try {
+      const nuevo = await codigo.generar(pedido)
+
+      setForm((actual) => ({ ...actual, code: nuevo, category: pedido.categoria.name }))
+    } catch (e) {
+      Swal.fire({ icon: "warning", title: "No se generó el código", text: e.message })
+    }
+  }
+
+  /*
+    Otro usuario usó el número mientras este formulario estaba abierto. No se
+    cambia el código por su cuenta (pudo imprimirse ya): se dice cuál es el
+    siguiente y se ofrece usarlo, y hay que volver a guardar.
+  */
+  const ofrecerElSiguiente = async (error) => {
+    const r = await Swal.fire({ icon: "warning", title: "El código ya no está disponible", text: error.message, showCancelButton: true, confirmButtonText: `Usar ${error.sugerido}`, cancelButtonText: "Volver" })
+
+    if (!r.isConfirmed) return
+
+    codigo.aceptar(error.sugerido)
+    setForm((actual) => ({ ...actual, code: error.sugerido }))
   }
 
   const cerrarModal = () => { setModalOpen(false); setImagenElegida(null) }
@@ -270,20 +309,23 @@ function Products() {
     const data = { ...form, code, name: form.name.trim(), category: form.category.trim(), price: Math.max(0, Number(form.price) || 0), stock: existencia, minStock: Math.max(0, Number.parseInt(form.minStock || 0)) }
     if ("costPrice" in form) data.costPrice = Math.max(0, Number(form.costPrice) || 0)
 
+    const codigoAutomatico = codigo.automatico(form)
+
     enviando.current = true
     setGuardando(true)
     try {
       if (form.id) {
         await editarProducto(form.id, data, imagenElegida, cambiaExistencia ? { ubicacionId, existenciaAnterior: referencia } : {})
       } else {
-        await agregarProducto(data, imagenElegida, { ubicacionId })
+        await agregarProducto(data, imagenElegida, { ubicacionId, codigoAutomatico })
       }
       setModalOpen(false); setForm(emptyForm); setImagenElegida(null)
       recargarExistencias()
       recargarCostos()
       Swal.fire({ icon: "success", title: form.id ? "Producto actualizado" : "Producto agregado" })
     } catch (e) {
-      Swal.fire({ icon: "error", title: "No se pudo guardar", text: e.message })
+      if (e.motivo === "codigo-no-disponible" && e.sugerido) await ofrecerElSiguiente(e)
+      else Swal.fire({ icon: "error", title: "No se pudo guardar", text: e.message })
     } finally {
       enviando.current = false
       setGuardando(false)
@@ -296,6 +338,11 @@ function Products() {
     no se confunda uno con otro.
   */
   const nombreUbicacion = ubicacionElegida?.name || "la ubicación elegida"
+
+  // Una categoría escrita que no está en el catálogo se guarda igual, como siempre.
+  const ayudaCategoria = form.category.trim() && codigo.catalogo.categorias.length > 0 && !categoriaDelCatalogo(codigo.catalogo.categorias, form.category)
+    ? "No está en el catálogo: se guarda como texto, pero no genera código."
+    : undefined
 
   let ayudaExistencia = `Entra como existencia de ${nombreUbicacion}.`
 
@@ -447,16 +494,25 @@ function Products() {
         }
       >
         <div className="form-grid">
-          <FormField etiqueta="Código">
-            <input id="products-codigo" value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value })} placeholder="Ej. CEM-001" />
-          </FormField>
+          <CampoDeCodigo
+            form={form}
+            esNuevo={!form.id}
+            codigo={codigo}
+            onCambiar={(valor) => setForm((actual) => ({ ...actual, code: valor }))}
+            onGenerar={generarCodigo}
+          />
 
           <FormField etiqueta="Nombre">
             <input id="products-nombre" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
           </FormField>
 
-          <FormField etiqueta="Categoría" ancho="full">
-            <input id="products-categoria" value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })} />
+          <FormField etiqueta="Categoría" ayuda={ayudaCategoria}>
+            <input id="products-categoria" list="products-categorias-catalogo" autoComplete="off" value={form.category} onChange={(e) => cambiarParaElCodigo("category", e.target.value)} />
+          </FormField>
+          <OpcionesDeCategoria categorias={codigo.catalogo.categorias} />
+
+          <FormField etiqueta="Marca">
+            <SelectorDeMarca id="products-marca" marcas={codigo.catalogo.marcas} valor={form.brandId} onCambiar={(valor) => cambiarParaElCodigo("brandId", valor)} />
           </FormField>
 
           <FormField etiqueta="Precio de venta">

@@ -28,6 +28,9 @@ export const aProductoDeApp = (fila) => ({
   Mandarlo siempre, con un 0 por omisión, borraría el costo guardado cada
   vez que alguien sin acceso a él corrige un precio, o cada vez que el
   administrador guarda sin haberlo podido cargar.
+
+  La marca (0062), igual: va solo si el formulario ya la conoce. Una versión
+  anterior, o un formulario que todavía no la cargó, no la borra al guardar.
 */
 const aProductoDeBase = (producto, empresaId) => ({
   empresa_id: empresaId,
@@ -39,6 +42,7 @@ const aProductoDeBase = (producto, empresaId) => ({
   stock_minimo: Number(producto.minStock) || 0,
   proveedor_id: producto.supplierId || null,
   imagen_url: producto.imageUrl || null,
+  ...(producto.brandId === undefined ? {} : { marca_id: producto.brandId || null }),
 })
 
 export const aClienteDeApp = (fila) => ({

@@ -40,6 +40,16 @@ Antes de un cambio autorizado: explicar cambio, riesgo, rollback y validación.
 Nunca usar producción como entorno experimental ni alterar datos reales para facilitar pruebas.
 Nunca exponer secrets, tokens, contraseñas o service-role keys. Respetar RLS y mínimo privilegio.
 
+### Responsabilidades durante la instalación de migraciones
+
+- Claude ejecuta todas las operaciones de solo lectura que permita el conector de Supabase.
+- Claude es responsable de ejecutar la FOTO y los PASOS 1, 3, 4 y 5.
+- El propietario solo ejecuta a mano lo que Claude no puede realizar, principalmente los PASOS 1B y 2.
+- La extensión de una consulta no justifica por sí sola delegarla al propietario.
+- Las consultas extensas se dividen en bloques equivalentes; las referencias grandes se comparan por huella calculada en PostgreSQL.
+- Antes de pedir una ejecución manual, Claude agota las alternativas disponibles y explica cualquier limitación técnica insuperable.
+- No omitir comprobaciones ni modificar referencias para facilitar su ejecución.
+
 ## Calidad
 
 Todo cambio de código debe pasar:

@@ -344,3 +344,25 @@
   font-weight: 400;
   color: var(--text-muted);
 }
+
+/* Categorías y marcas (0062): prefijos y abreviaturas como código, y acciones en línea. */
+.config .celda-codigo {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+.config th.th-acciones {
+  text-align: right;
+}
+
+.config .celda-acciones {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-content: flex-end;
+}
+
+.config .tabla-compacta + form {
+  margin-top: var(--space-4);
+}
