@@ -614,3 +614,265 @@ $$;
 
 revoke execute on function public.consolidado_del_envio(uuid) from public, anon, authenticated;
 
+-- ─────────────────────────────────────────────────────────
+-- AL ENVIAR: ¿A QUÉ PEDIDO SE AGREGA?
+-- ─────────────────────────────────────────────────────────
+/*
+  Para el selector del POS: los pedidos consolidados abiertos del cliente en ese destino y
+  los envíos individuales pendientes que todavía no están en ninguno. Solo número, fecha,
+  cantidad de envíos, orígenes y si llevan ISV (D3): ni importes ni productos.
+  Mismas validaciones que clientes_para_pedido() (0060) y el cliente en la cartera activa
+  del destino.
+*/
+create or replace function public.consolidados_abiertos(p_destino uuid, p_cliente uuid)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  v_empresa uuid := public.empresa_para_pedido_a(p_destino);
+begin
+  if not public.cliente_asociado(p_cliente, p_destino) then
+    raise exception 'El cliente no pertenece a la cartera de la ubicación que factura el pedido' using errcode = 'PI004';
+  end if;
+
+  return jsonb_build_object(
+    'consolidados', coalesce((
+      select jsonb_agg(jsonb_build_object(
+               'consolidado_id', c.id, 'numero', c.numero, 'creado_en', c.creado_en,
+               'envios', (select count(*) from public.envios_de_consolidado e where e.consolidado_id = c.id and e.activo),
+               'origenes', (select jsonb_agg(distinct o.nombre) from public.envios_de_consolidado e
+                              join public.pedidos_ubicacion p on p.id = e.pedido_id
+                              join public.ubicaciones o on o.id = p.origen_id
+                             where e.consolidado_id = c.id and e.activo),
+               'con_isv', (select bool_or(p.tasa_isv > 0) from public.envios_de_consolidado e
+                             join public.pedidos_ubicacion p on p.id = e.pedido_id
+                            where e.consolidado_id = c.id and e.activo))
+             order by c.creado_en desc)
+        from public.pedidos_consolidados c
+       where c.empresa_id = v_empresa and c.destino_id = p_destino and c.cliente_id = p_cliente and c.estado = 'abierto'
+    ), '[]'::jsonb),
+    'pedidos', coalesce((
+      select jsonb_agg(jsonb_build_object(
+               'pedido_id', p.id, 'numero', p.numero, 'entregado_en', p.entregado_en, 'origen', o.nombre, 'con_isv', p.tasa_isv > 0)
+             order by p.entregado_en desc)
+        from public.pedidos_ubicacion p
+        join public.ubicaciones o on o.id = p.origen_id
+       where p.empresa_id = v_empresa and p.destino_id = p_destino and p.cliente_id = p_cliente and p.estado = 'pendiente'
+         and not exists (select 1 from public.envios_de_consolidado e where e.pedido_id = p.id and e.activo)
+    ), '[]'::jsonb)
+  );
+end $$;
+
+revoke execute on function public.consolidados_abiertos(uuid, uuid) from public, anon;
+grant execute on function public.consolidados_abiertos(uuid, uuid) to authenticated;
+
+/*
+  Entrega un envío (entregar_pedido de siempre: inventario, precios, cobros y número PED-)
+  y, en la misma transacción, lo agrega a un pedido existente:
+  - p_consolidado: un consolidado abierto del mismo cliente y destino;
+  - p_pedido_base: un envío individual pendiente; se crea el consolidado con los dos.
+  Exactamente uno de los dos. Sin ninguno, se usa entregar_pedido() como siempre.
+  Si algo falla, no queda nada: ni el envío, ni el inventario descontado, ni el cobro.
+  La misma clave devuelve lo mismo; con otro destino para el envío, PC005.
+*/
+create or replace function public.entregar_envio(
+  p_destino            uuid,
+  p_cliente_id         uuid,
+  p_items              jsonb,
+  p_forma_pago         text,
+  p_cobros             jsonb default '[]'::jsonb,
+  p_con_isv            boolean default true,
+  p_fecha_vencimiento  date default null,
+  p_rtn_comprador      text default null,
+  p_nota               text default '',
+  p_clave_idempotencia text default null,
+  p_consolidado        uuid default null,
+  p_pedido_base        uuid default null
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_usuario     public.usuarios := public.usuario_de_consolidados('entregar pedidos');
+  v_resumen     jsonb;
+  v_pedido      public.pedidos_ubicacion;
+  v_base        public.pedidos_ubicacion;
+  v_consolidado public.pedidos_consolidados;
+  v_huella      text;
+begin
+  perform public.exigir_clave(p_clave_idempotencia);
+
+  if num_nonnulls(p_consolidado, p_pedido_base) <> 1 then
+    raise exception 'Elige el pedido al que se agrega el envío' using errcode = 'PC001';
+  end if;
+
+  v_huella := concat_ws('|', 'consolidar', coalesce(p_consolidado::text, '-'), coalesce(p_pedido_base::text, '-'));
+
+  v_resumen := public.entregar_pedido(
+    p_destino, p_cliente_id, p_items, p_forma_pago, p_cobros, p_con_isv,
+    p_fecha_vencimiento, p_rtn_comprador, p_nota, p_clave_idempotencia
+  );
+
+  select p.* into v_pedido from public.pedidos_ubicacion p where p.id = (v_resumen->>'pedido_id')::uuid;
+
+  -- ¿Repetido? Debe estar ya donde se pidió.
+  if (v_resumen->>'repetido')::boolean then
+    select c.* into v_consolidado
+      from public.envios_de_consolidado e join public.pedidos_consolidados c on c.id = e.consolidado_id
+     where e.pedido_id = v_pedido.id
+     order by e.agregado_en
+     limit 1;
+
+    if v_consolidado.id is null
+       or (p_consolidado is not null and v_consolidado.id <> p_consolidado)
+       or (p_pedido_base is not null and not exists (
+             select 1 from public.envios_de_consolidado e where e.consolidado_id = v_consolidado.id and e.pedido_id = p_pedido_base)) then
+      raise exception 'La clave % ya se usó para otro envío', p_clave_idempotencia using errcode = 'PC005';
+    end if;
+
+    return v_resumen || public.consolidado_del_envio(v_pedido.id) || jsonb_build_object('repetido', true);
+  end if;
+
+  if p_pedido_base is not null then
+    -- El envío individual que se convierte en consolidado: primero los pedidos, después el consolidado.
+    select p.* into v_base
+      from public.pedidos_ubicacion p
+     where p.id = p_pedido_base and p.empresa_id = v_usuario.empresa_id
+       for update;
+
+    if v_base.id is null then
+      raise exception 'El pedido al que agregas el envío no existe en tu empresa' using errcode = 'PC002';
+    end if;
+
+    if exists (select 1 from public.envios_de_consolidado e where e.pedido_id = v_base.id and e.activo) then
+      raise exception 'El envío % ya es parte de un pedido consolidado: actualiza la lista y elígelo', v_base.numero using errcode = 'PC008';
+    end if;
+
+    v_consolidado := public.crear_consolidado(v_base, v_usuario, p_clave_idempotencia || '|consolidado', v_huella);
+    perform public.agregar_envio(v_consolidado, v_base.id, v_usuario);
+  else
+    select c.* into v_consolidado
+      from public.pedidos_consolidados c
+     where c.id = p_consolidado and c.empresa_id = v_usuario.empresa_id
+       for update;
+
+    if v_consolidado.id is null then
+      raise exception 'El pedido consolidado no existe en tu empresa' using errcode = 'PC002';
+    end if;
+  end if;
+
+  perform public.agregar_envio(v_consolidado, v_pedido.id, v_usuario);
+
+  return v_resumen || public.consolidado_del_envio(v_pedido.id) || jsonb_build_object('repetido', false);
+end $$;
+
+revoke execute on function public.entregar_envio(uuid, uuid, jsonb, text, jsonb, boolean, date, text, text, text, uuid, uuid) from public, anon;
+grant execute on function public.entregar_envio(uuid, uuid, jsonb, text, jsonb, boolean, date, text, text, text, uuid, uuid) to authenticated;
+
+/*
+  Agrega a un consolidado abierto (o junta con otro envío individual) un envío que ya se
+  entregó y sigue pendiente. No lo vuelve a entregar: no toca inventario, precios ni
+  cobros. Lo hace quien tiene «pos» en el origen o el destino de ese envío, o el
+  administrador.
+*/
+create or replace function public.incorporar_pedido_a_consolidado(
+  p_pedido             uuid,
+  p_consolidado        uuid default null,
+  p_pedido_base        uuid default null,
+  p_clave_idempotencia text default null
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_usuario     public.usuarios := public.usuario_de_consolidados('agregar envíos a un pedido consolidado');
+  v_pedido      public.pedidos_ubicacion;
+  v_base        public.pedidos_ubicacion;
+  v_consolidado public.pedidos_consolidados;
+  v_huella      text;
+  v_primero     uuid;
+  v_segundo     uuid;
+begin
+  perform public.exigir_clave(p_clave_idempotencia);
+
+  if num_nonnulls(p_consolidado, p_pedido_base) <> 1 or p_pedido is null or p_pedido = p_pedido_base then
+    raise exception 'Elige el pedido al que se agrega el envío' using errcode = 'PC001';
+  end if;
+
+  v_huella := concat_ws('|', 'incorporar', p_pedido::text, coalesce(p_consolidado::text, '-'), coalesce(p_pedido_base::text, '-'));
+
+  -- La misma clave: lo mismo, o PC005.
+  select c.* into v_consolidado
+    from public.pedidos_consolidados c
+   where c.empresa_id = v_usuario.empresa_id and c.clave_idempotencia = p_clave_idempotencia || '|consolidado';
+
+  if v_consolidado.id is not null then
+    if v_consolidado.huella <> v_huella then
+      raise exception 'La clave % ya se usó para otra operación', p_clave_idempotencia using errcode = 'PC005';
+    end if;
+    return public.resumen_de_pedido(p_pedido) || public.consolidado_del_envio(p_pedido) || jsonb_build_object('repetido', true);
+  end if;
+
+  if p_consolidado is not null and exists (
+    select 1 from public.envios_de_consolidado e
+     where e.pedido_id = p_pedido and e.consolidado_id = p_consolidado and e.empresa_id = v_usuario.empresa_id
+  ) then
+    return public.resumen_de_pedido(p_pedido) || public.consolidado_del_envio(p_pedido) || jsonb_build_object('repetido', true);
+  end if;
+
+  -- Los pedidos primero, en orden de id; después el consolidado.
+  v_primero := least(p_pedido, coalesce(p_pedido_base, p_pedido));
+  v_segundo := greatest(p_pedido, coalesce(p_pedido_base, p_pedido));
+  perform 1 from public.pedidos_ubicacion p where p.id in (v_primero, v_segundo) and p.empresa_id = v_usuario.empresa_id
+   order by p.id for update;
+
+  select p.* into v_pedido from public.pedidos_ubicacion p where p.id = p_pedido and p.empresa_id = v_usuario.empresa_id;
+
+  if v_pedido.id is null then
+    raise exception 'El pedido no existe en tu empresa' using errcode = 'PI008';
+  end if;
+
+  if v_usuario.rol <> 'admin' and v_usuario.ubicacion_id is distinct from v_pedido.origen_id
+     and v_usuario.ubicacion_id is distinct from v_pedido.destino_id then
+    raise exception 'Solo el origen o el destino del envío lo agregan a un pedido consolidado' using errcode = '42501';
+  end if;
+
+  if p_pedido_base is not null then
+    select p.* into v_base from public.pedidos_ubicacion p where p.id = p_pedido_base and p.empresa_id = v_usuario.empresa_id;
+
+    if v_base.id is null then
+      raise exception 'El pedido al que agregas el envío no existe en tu empresa' using errcode = 'PC002';
+    end if;
+
+    if exists (select 1 from public.envios_de_consolidado e where e.pedido_id = v_base.id and e.activo) then
+      raise exception 'El envío % ya es parte de un pedido consolidado: actualiza la lista y elígelo', v_base.numero using errcode = 'PC008';
+    end if;
+
+    v_consolidado := public.crear_consolidado(v_base, v_usuario, p_clave_idempotencia || '|consolidado', v_huella);
+    perform public.agregar_envio(v_consolidado, v_base.id, v_usuario);
+  else
+    select c.* into v_consolidado
+      from public.pedidos_consolidados c
+     where c.id = p_consolidado and c.empresa_id = v_usuario.empresa_id
+       for update;
+
+    if v_consolidado.id is null then
+      raise exception 'El pedido consolidado no existe en tu empresa' using errcode = 'PC002';
+    end if;
+  end if;
+
+  perform public.agregar_envio(v_consolidado, v_pedido.id, v_usuario);
+
+  return public.resumen_de_pedido(p_pedido) || public.consolidado_del_envio(p_pedido) || jsonb_build_object('repetido', false);
+end $$;
+
+revoke execute on function public.incorporar_pedido_a_consolidado(uuid, uuid, uuid, text) from public, anon;
+grant execute on function public.incorporar_pedido_a_consolidado(uuid, uuid, uuid, text) to authenticated;
+
