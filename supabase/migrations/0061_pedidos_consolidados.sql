@@ -471,3 +471,146 @@ create policy envios_de_consolidado_lectura on public.envios_de_consolidado
 revoke all on public.pedidos_consolidados, public.envios_de_consolidado from public, anon, authenticated;
 grant select on public.pedidos_consolidados, public.envios_de_consolidado to authenticated;
 
+-- ─────────────────────────────────────────────────────────
+-- LAS PIEZAS COMUNES
+-- ─────────────────────────────────────────────────────────
+/* El usuario que opera: activo, sin cambio de contraseña pendiente, no contador y con «pos». */
+create or replace function public.usuario_de_consolidados(p_accion text)
+returns public.usuarios
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  v_usuario public.usuarios;
+begin
+  select u.* into v_usuario
+    from public.usuarios u
+   where u.auth_id = auth.uid() and u.activo and not u.debe_cambiar_contrasena
+   limit 1;
+
+  if v_usuario.id is null then
+    raise exception 'Inicia sesión con un usuario activo para %', p_accion using errcode = '42501';
+  end if;
+
+  if v_usuario.rol = 'contador' or not public.usuario_tiene_permiso('pos') then
+    raise exception 'No tienes permiso para %', p_accion using errcode = '42501';
+  end if;
+
+  return v_usuario;
+end $$;
+
+revoke execute on function public.usuario_de_consolidados(text) from public, anon, authenticated;
+
+/*
+  ¿Puede este envío estar en este consolidado? Mismo cliente y destino, el envío
+  pendiente y el ISV igual al de los envíos que ya tiene (tasas distintas no caben en una
+  misma factura). Devuelve el motivo, o null si cabe.
+*/
+create or replace function public.motivo_de_incompatibilidad(p_pedido public.pedidos_ubicacion, p_consolidado public.pedidos_consolidados)
+returns text
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select case
+    when p_pedido.empresa_id <> p_consolidado.empresa_id then 'El pedido consolidado no existe en tu empresa'
+    when p_pedido.estado <> 'pendiente' then 'El envío ' || p_pedido.numero || ' está ' || replace(p_pedido.estado, '_', ' ') || ': solo se agregan envíos pendientes'
+    when p_pedido.cliente_id <> p_consolidado.cliente_id then 'El pedido consolidado ' || p_consolidado.numero || ' es de otro cliente'
+    when p_pedido.destino_id <> p_consolidado.destino_id then 'El pedido consolidado ' || p_consolidado.numero || ' se factura en otra ubicación'
+    when exists (
+      select 1 from public.envios_de_consolidado e join public.pedidos_ubicacion p on p.id = e.pedido_id
+       where e.consolidado_id = p_consolidado.id and e.activo and p.id <> p_pedido.id and p.tasa_isv <> p_pedido.tasa_isv
+    ) then 'El pedido consolidado ' || p_consolidado.numero || ' lleva otro ISV: no se combinan envíos con ISV y sin ISV en una factura'
+  end
+$$;
+
+revoke execute on function public.motivo_de_incompatibilidad(public.pedidos_ubicacion, public.pedidos_consolidados) from public, anon, authenticated;
+
+/* Un envío más en su consolidado, con quién y cuándo. El consolidado ya está bloqueado. */
+create or replace function public.agregar_envio(p_consolidado public.pedidos_consolidados, p_pedido uuid, p_usuario public.usuarios)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_pedido public.pedidos_ubicacion;
+  v_motivo text;
+  v_otro   text;
+begin
+  select p.* into v_pedido from public.pedidos_ubicacion p where p.id = p_pedido;
+
+  if p_consolidado.estado <> 'abierto' then
+    raise exception 'El pedido consolidado % está %: ya no admite envíos. Elige otro o crea uno nuevo', p_consolidado.numero, p_consolidado.estado
+      using errcode = 'PC004';
+  end if;
+
+  select c.numero into v_otro
+    from public.envios_de_consolidado e join public.pedidos_consolidados c on c.id = e.consolidado_id
+   where e.pedido_id = p_pedido and e.activo;
+
+  if v_otro is not null then
+    raise exception 'El envío % ya es parte del pedido consolidado %', v_pedido.numero, v_otro using errcode = 'PC003';
+  end if;
+
+  v_motivo := public.motivo_de_incompatibilidad(v_pedido, p_consolidado);
+
+  if v_motivo is not null then
+    raise exception '%', v_motivo using errcode = 'PC003';
+  end if;
+
+  insert into public.envios_de_consolidado (empresa_id, consolidado_id, pedido_id, agregado_por, agregado_por_nombre)
+  values (p_consolidado.empresa_id, p_consolidado.id, p_pedido, p_usuario.id, p_usuario.nombre);
+end $$;
+
+revoke execute on function public.agregar_envio(public.pedidos_consolidados, uuid, public.usuarios) from public, anon, authenticated;
+
+/* Un consolidado nuevo para este cliente y destino, con su número PCO- correlativo. */
+create or replace function public.crear_consolidado(p_pedido public.pedidos_ubicacion, p_usuario public.usuarios, p_clave text, p_huella text)
+returns public.pedidos_consolidados
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_correlativo bigint;
+  v_nuevo       public.pedidos_consolidados;
+begin
+  perform pg_advisory_xact_lock(hashtextextended('consolidado-correlativo|' || p_pedido.empresa_id::text, 0));
+
+  select coalesce(max(c.correlativo), 0) + 1 into v_correlativo
+    from public.pedidos_consolidados c where c.empresa_id = p_pedido.empresa_id;
+
+  insert into public.pedidos_consolidados (
+    empresa_id, numero, correlativo, cliente_id, destino_id, creado_por, creado_por_nombre, clave_idempotencia, huella
+  ) values (
+    p_pedido.empresa_id, 'PCO-' || lpad(v_correlativo::text, 6, '0'), v_correlativo, p_pedido.cliente_id, p_pedido.destino_id,
+    p_usuario.id, p_usuario.nombre, p_clave, p_huella
+  )
+  returning * into v_nuevo;
+
+  return v_nuevo;
+end $$;
+
+revoke execute on function public.crear_consolidado(public.pedidos_ubicacion, public.usuarios, text, text) from public, anon, authenticated;
+
+/* El consolidado activo de un envío (o null), para los resúmenes. */
+create or replace function public.consolidado_del_envio(p_pedido uuid)
+returns jsonb
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select jsonb_build_object('consolidado_id', c.id, 'consolidado', c.numero, 'estado_consolidado', c.estado, 'en_consolidado', e.activo)
+    from public.envios_de_consolidado e join public.pedidos_consolidados c on c.id = e.consolidado_id
+   where e.pedido_id = p_pedido
+   order by e.activo desc, e.agregado_en desc
+   limit 1
+$$;
+
+revoke execute on function public.consolidado_del_envio(uuid) from public, anon, authenticated;
+
