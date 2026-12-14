@@ -1249,6 +1249,52 @@ export function crearSupabaseFalso({
     guardar_marca_de_producto: (a) =>
       guardarEnCatalogo("marcas_producto", a, { nombre: a.p_nombre, abreviatura: String(a.p_abreviatura).toUpperCase(), activa: a.p_activa !== false }),
 
+    /*
+      Las altas de la 0063: solo crean, activas. Un nombre o un código repetido da
+      SK009 con qué se repite en el detalle, como la base. El bloque sigue la asignación
+      recomendada; el reparto exacto bajo concurrencia se prueba en pruebas-sql.
+    */
+    crear_categoria_de_producto: ({ p_nombre, p_prefijo }) => {
+      const categorias = datos.categorias_producto || []
+      const nombre = String(p_nombre || "").trim().replace(/\s+/g, " ")
+      const prefijo = String(p_prefijo || "").trim().toUpperCase()
+      const igual = categorias.find((c) => c.nombre.toLowerCase() === nombre.toLowerCase())
+      const recomendado = { CAR: 1, CAB: 2, AUD: 3, VID: 4, COB: 5, PAR: 6 }[prefijo]
+      const libre = (b) => !categorias.some((c) => c.bloque === b)
+
+      if (!nombre || !/^[A-Z]{2,4}$/.test(prefijo)) return rechazoDeCodigo("SK001", "El prefijo lleva de 2 a 4 letras, sin tildes ni cifras")
+      if (igual) return rechazoDeCodigo("SK009", `Ya hay una categoría llamada «${igual.nombre}»`, "nombre")
+
+      const otra = categorias.find((c) => c.prefijo === prefijo)
+
+      if (otra) return rechazoDeCodigo("SK009", `El prefijo ${prefijo} ya es de la categoría «${otra.nombre}». Elige otro.`, "prefijo")
+
+      const bloque = recomendado && libre(recomendado) ? recomendado : Array.from({ length: 93 }, (_, i) => i + 7).find(libre)
+      const id = siguienteId()
+
+      datos.categorias_producto = [...categorias, { id, nombre, prefijo, bloque, activa: true, ultimo_numero: null }]
+
+      return { data: { id, nombre, prefijo, bloque, rango_desde: bloque * 10000 + 1, rango_hasta: bloque * 10000 + 9999 }, error: null }
+    },
+
+    crear_marca_de_producto: ({ p_nombre, p_abreviatura }) => {
+      const marcas = datos.marcas_producto || []
+      const nombre = String(p_nombre || "").trim().replace(/\s+/g, " ")
+      const abreviatura = String(p_abreviatura || "").trim().toUpperCase()
+      const igual = marcas.find((m) => m.nombre.toLowerCase() === nombre.toLowerCase())
+      const otra = marcas.find((m) => m.abreviatura === abreviatura)
+
+      if (!nombre || !/^[A-Z0-9]{2,4}$/.test(abreviatura)) return rechazoDeCodigo("SK001", "La abreviatura lleva de 2 a 4 letras o cifras, sin tildes")
+      if (igual) return rechazoDeCodigo("SK009", `Ya hay una marca llamada «${igual.nombre}»`, "nombre")
+      if (otra) return rechazoDeCodigo("SK009", `La abreviatura ${abreviatura} ya es de la marca «${otra.nombre}». Elige otra.`, "abreviatura")
+
+      const id = siguienteId()
+
+      datos.marcas_producto = [...marcas, { id, nombre, abreviatura, activa: true }]
+
+      return { data: { id, nombre, abreviatura }, error: null }
+    },
+
     eliminar_categoria_de_producto: ({ p_id }) => {
       datos.categorias_producto = (datos.categorias_producto || []).filter((c) => c.id !== p_id)
 

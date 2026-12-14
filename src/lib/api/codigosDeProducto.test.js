@@ -4,7 +4,7 @@ const rpc = vi.fn()
 
 vi.mock("../supabase", () => ({ supabase: { rpc: (...a) => rpc(...a) } }))
 
-const { crearProductoConCodigo, sugerirCodigo, traerCatalogoDeCodigos, ErrorDeCodigo } = await import("./codigosDeProducto")
+const { crearCategoria, crearMarca, crearProductoConCodigo, sugerirCodigo, traerCatalogoDeCodigos, ErrorDeCodigo } = await import("./codigosDeProducto")
 
 beforeEach(() => {
   rpc.mockReset()
@@ -68,5 +68,28 @@ describe("codigosDeProducto", () => {
 
     rpc.mockResolvedValueOnce({ data: null, error: { message: "Failed to fetch" } })
     expect((await sugerirCodigo({}).catch((e) => e)).message).toBe("No se pudo generar el código.")
+  })
+
+  it("las altas de la 0063 envían solo nombre y código y traducen lo creado", async () => {
+    rpc.mockResolvedValueOnce({ data: { id: "c", nombre: "Baterías", prefijo: "BAT", bloque: 7, rango_desde: 70001, rango_hasta: 79999 }, error: null })
+    rpc.mockResolvedValueOnce({ data: { id: "m", nombre: "Genérica", abreviatura: "GEN" }, error: null })
+
+    expect(await crearCategoria({ name: "Baterías", prefix: "BAT" })).toEqual({ id: "c", name: "Baterías", prefix: "BAT", block: 7, from: 70001, to: 79999 })
+    expect(await crearMarca({ name: "Genérica", abbreviation: "GEN" })).toEqual({ id: "m", name: "Genérica", abbreviation: "GEN" })
+    expect(rpc.mock.calls).toEqual([
+      ["crear_categoria_de_producto", { p_nombre: "Baterías", p_prefijo: "BAT" }],
+      ["crear_marca_de_producto", { p_nombre: "Genérica", p_abreviatura: "GEN" }],
+    ])
+  })
+
+  it("SK009 dice qué se repite; sin permiso, el mensaje propio", async () => {
+    rpc.mockResolvedValueOnce({ data: null, error: { code: "SK009", message: "El prefijo BAT ya es de la categoría «Baterías». Elige otro.", details: "prefijo" } })
+
+    const repetido = await crearCategoria({ name: "Batidoras", prefix: "BAT" }).catch((e) => e)
+
+    expect([repetido.motivo, repetido.campo, repetido.sugerido]).toEqual(["ya-en-uso", "prefijo", null])
+
+    rpc.mockResolvedValueOnce({ data: null, error: { code: "42501", message: "x" } })
+    expect((await crearMarca({ name: "X", abbreviation: "XX" }).catch((e) => e)).message).toBe("No tienes permiso para crear la marca.")
   })
 })

@@ -287,7 +287,8 @@ describe("Products: código automático", () => {
     await abrirNuevo()
 
     expect(botonGenerar()).toBeDisabled()
-    expect(botonGenerar()).toHaveAccessibleDescription(/el administrador crea categorías y marcas en configuración/i)
+    expect(botonGenerar()).toHaveAccessibleDescription(/crea la categoría con «nueva categoría» y la marca con «nueva marca»/i)
+    expect(botonGenerar()).not.toHaveAccessibleDescription(/administrador/i)
     expect(screen.getByLabelText(/^código$/i)).toBeEnabled()
   })
 

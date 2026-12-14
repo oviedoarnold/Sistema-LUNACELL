@@ -30,7 +30,8 @@ import FormField from "../components/forms/FormField"
 import ModalShell from "../components/forms/ModalShell"
 import { CAMPO_DE_CANTIDAD, CAMPO_DE_IMPORTE } from "../utils/camposNumericos"
 import { traerMarcaDeProducto } from "../lib/api/codigosDeProducto"
-import { CampoDeCodigo, OpcionesDeCategoria, SelectorDeMarca } from "../components/productos/CodigoDeProducto"
+import { CampoConAlta, CampoDeCodigo, OpcionesDeCategoria, SelectorDeMarca } from "../components/productos/CodigoDeProducto"
+import AltaEnCatalogo from "../components/productos/AltaEnCatalogo"
 import { categoriaDelCatalogo, useCodigoGenerado } from "../hooks/useCodigoGenerado"
 
 /*
@@ -101,6 +102,9 @@ function Products() {
   const [form, setForm] = useState(emptyForm)
   const [modalOpen, setModalOpen] = useState(false)
   const [guardando, setGuardando] = useState(false)
+  // El panel «Nueva categoría» o «Nueva marca» abierto (0063) y lo que dijo al crear.
+  const [panelAlta, setPanelAlta] = useState(null)
+  const [avisoAlta, setAvisoAlta] = useState(null)
 
   /*
     El estado se pinta en el siguiente render; dos clics dentro del mismo
@@ -235,7 +239,7 @@ function Products() {
     return fila ? fila.quantity : null
   }, [existencias, form.id, ubicacionId])
 
-  const openNew = () => { setForm(conCostos ? { ...emptyForm, costPrice: "" } : emptyForm); setUbicacionId(ubicacionPorOmision()); setImagenElegida(null); codigo.reiniciar(true); setModalOpen(true) }
+  const openNew = () => { setForm(conCostos ? { ...emptyForm, costPrice: "" } : emptyForm); setUbicacionId(ubicacionPorOmision()); setImagenElegida(null); codigo.reiniciar(true); setPanelAlta(null); setAvisoAlta(null); setModalOpen(true) }
 
   /*
     Al editar, el campo de existencia arranca vacío: vacío es «no cambiar».
@@ -249,6 +253,8 @@ function Products() {
     setUbicacionId(ubicacionPorOmision())
     setImagenElegida(null)
     codigo.reiniciar(false)
+    setPanelAlta(null)
+    setAvisoAlta(null)
     setModalOpen(true)
     recargarExistencias()
     traerMarcaDeProducto(p.id).then(
@@ -258,8 +264,30 @@ function Products() {
   }
 
   // Cambiar la categoría o la marca retira el código generado; uno manual se queda.
-  const cambiarParaElCodigo = (campo, valor) =>
+  const cambiarParaElCodigo = (campo, valor) => {
+    setAvisoAlta(null)
     setForm({ ...form, [campo]: valor, code: codigo.codigoTrasCambio(form.code) })
+  }
+
+  /*
+    La categoría o la marca recién creada (o la que ya existía) queda elegida, como si
+    se hubiera escogido a mano: el código generado se retira y lo demás del formulario
+    se conserva tal cual.
+  */
+  const elegirDelCatalogo = (tipo) => (registro, mensaje) => {
+    const generado = codigo.sugerencia?.codigo
+    const valor = tipo === "categoria" ? { category: registro.name } : { brandId: registro.id }
+
+    codigo.codigoTrasCambio("")
+    setForm((actual) => ({ ...actual, ...valor, code: generado && actual.code.trim() === generado ? "" : actual.code }))
+    setPanelAlta(null)
+    setAvisoAlta({ tipo, mensaje })
+  }
+
+  const alternarPanel = (tipo) => {
+    setAvisoAlta(null)
+    setPanelAlta((actual) => (actual === tipo ? null : tipo))
+  }
 
   const generarCodigo = async (pedido) => {
     try {
@@ -339,10 +367,16 @@ function Products() {
   */
   const nombreUbicacion = ubicacionElegida?.name || "la ubicación elegida"
 
+  // Crear categorías y marcas: en el alta, con el catálogo cargado (0063).
+  const puedeCrearEnCatalogo = !form.id && codigo.catalogo.cargado && !codigo.catalogo.error
+  const categoriaFueraDelCatalogo = Boolean(form.category.trim()) && !categoriaDelCatalogo(codigo.catalogo.categorias, form.category)
+
   // Una categoría escrita que no está en el catálogo se guarda igual, como siempre.
-  const ayudaCategoria = form.category.trim() && codigo.catalogo.categorias.length > 0 && !categoriaDelCatalogo(codigo.catalogo.categorias, form.category)
+  let ayudaCategoria = categoriaFueraDelCatalogo && codigo.catalogo.categorias.length > 0
     ? "No está en el catálogo: se guarda como texto, pero no genera código."
-    : undefined
+    : ""
+
+  if (ayudaCategoria && puedeCrearEnCatalogo) ayudaCategoria += " Para generarlo, créala con «Nueva categoría»."
 
   let ayudaExistencia = `Entra como existencia de ${nombreUbicacion}.`
 
@@ -506,14 +540,46 @@ function Products() {
             <input id="products-nombre" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
           </FormField>
 
-          <FormField etiqueta="Categoría" ayuda={ayudaCategoria}>
-            <input id="products-categoria" list="products-categorias-catalogo" autoComplete="off" value={form.category} onChange={(e) => cambiarParaElCodigo("category", e.target.value)} />
-          </FormField>
+          <CampoConAlta
+            id="products-categoria"
+            etiqueta="Categoría"
+            tipo="categoria"
+            ayuda={ayudaCategoria}
+            aviso={avisoAlta}
+            puedeCrear={puedeCrearEnCatalogo}
+            abierto={panelAlta === "categoria"}
+            onAlternar={alternarPanel}
+          >
+            <input list="products-categorias-catalogo" autoComplete="off" value={form.category} onChange={(e) => cambiarParaElCodigo("category", e.target.value)} />
+          </CampoConAlta>
           <OpcionesDeCategoria categorias={codigo.catalogo.categorias} />
 
-          <FormField etiqueta="Marca">
-            <SelectorDeMarca id="products-marca" marcas={codigo.catalogo.marcas} valor={form.brandId} onCambiar={(valor) => cambiarParaElCodigo("brandId", valor)} />
-          </FormField>
+          <CampoConAlta
+            id="products-marca"
+            etiqueta="Marca"
+            tipo="marca"
+            aviso={avisoAlta}
+            puedeCrear={puedeCrearEnCatalogo}
+            abierto={panelAlta === "marca"}
+            onAlternar={alternarPanel}
+          >
+            <SelectorDeMarca marcas={codigo.catalogo.marcas} valor={form.brandId} onCambiar={(valor) => cambiarParaElCodigo("brandId", valor)} />
+          </CampoConAlta>
+
+          {puedeCrearEnCatalogo && panelAlta && (
+            <div className="field full" id={`products-nueva-${panelAlta}`}>
+              <AltaEnCatalogo
+                key={panelAlta}
+                tipo={panelAlta}
+                id={`products-nueva-${panelAlta}`}
+                catalogo={codigo.catalogo}
+                nombreInicial={panelAlta === "categoria" && categoriaFueraDelCatalogo ? form.category.trim() : ""}
+                onRecargar={codigo.recargar}
+                onElegida={elegirDelCatalogo(panelAlta)}
+                onCerrar={() => setPanelAlta(null)}
+              />
+            </div>
+          )}
 
           <FormField etiqueta="Precio de venta">
             <input id="products-precio-de-venta" type="number" {...CAMPO_DE_IMPORTE} min="0" step="0.01" value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value })} />
