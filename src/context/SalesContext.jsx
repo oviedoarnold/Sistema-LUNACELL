@@ -14,6 +14,7 @@ import { traerSaldosIniciales } from "../lib/api/saldosIniciales"
 import { hasEnoughStock } from "../utils/cart"
 import { EVENTO_VENTAS_SINCRONIZADAS } from "../lib/sinConexion/eventos"
 import { useAlVolverALaApp } from "../hooks/useAlVolverALaApp"
+import { avisarCambioDeReabastecimiento } from "../hooks/useReabastecimiento"
 
 function SalesProvider({ children }) {
   const { user } = useAuth()
@@ -248,6 +249,9 @@ function SalesProvider({ children }) {
         },
         { clave }
       )
+
+      // La venta bajó existencias: el contador de Reabastecimiento no espera al minuto.
+      avisarCambioDeReabastecimiento()
 
       const [listaVentas] = await Promise.all([
         traerVentas(),

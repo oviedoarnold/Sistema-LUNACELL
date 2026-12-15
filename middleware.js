@@ -22,6 +22,7 @@ export const config = {
     "/products",
     "/inventory",
     "/inventory/transfers",
+    "/reabastecimiento",
     "/clients",
     "/suppliers",
     "/sales-history",

@@ -89,10 +89,17 @@ function ProductProvider({ children }) {
     reintento con la misma clave devuelve el mismo producto.
   */
   const agregarProducto = useCallback(
-    async (producto, imagen, { ubicacionId, codigoAutomatico = null } = {}) => {
+    async (producto, imagen, { ubicacionId, codigoAutomatico = null, alCrear = null } = {}) => {
       const id = codigoAutomatico
         ? (await crearProductoConCodigo(producto, { ...codigoAutomatico, ubicacionId })).id
         : await crearProducto(producto, empresaId, { ubicacionId })
+
+      /*
+        Lo que la pantalla quiera guardar con el producto ya creado (el mínimo de
+        Reabastecimiento, 0064). Va antes de la foto y no debe lanzar: si falla, el
+        producto ya existe y la pantalla lo dice sin volver a crearlo.
+      */
+      if (alCrear) await alCrear(id)
 
       if (imagen) {
         const url = await subirImagenDeProducto(imagen, id, empresaId)
@@ -106,6 +113,8 @@ function ProductProvider({ children }) {
       }
 
       await refrescarProductos()
+
+      return id
     },
     [empresaId, refrescarProductos]
   )

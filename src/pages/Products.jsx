@@ -32,6 +32,8 @@ import { CAMPO_DE_CANTIDAD, CAMPO_DE_IMPORTE } from "../utils/camposNumericos"
 import { traerMarcaDeProducto } from "../lib/api/codigosDeProducto"
 import { CampoConAlta, CampoDeCodigo, OpcionesDeCategoria, SelectorDeMarca } from "../components/productos/CodigoDeProducto"
 import AltaEnCatalogo from "../components/productos/AltaEnCatalogo"
+import CampoDeMinimoDelAlta from "../components/reabastecimiento/CampoDeMinimoDelAlta"
+import { useMinimoDelAlta } from "../hooks/useMinimoDelAlta"
 import { categoriaDelCatalogo, useCodigoGenerado } from "../hooks/useCodigoGenerado"
 
 /*
@@ -87,6 +89,25 @@ const estadoDeExistencia = (cantidad, minimo) =>
   cantidad <= 0 ? ["Agotado", "out"] : cantidad <= minimo ? ["Stock bajo", "low"] : ["Con existencias", "ok"]
 
 const minimoDe = (p) => Number(p.minStock ?? 5)
+
+/*
+  Lo que se le dice al guardar. Si el producto se creó pero su mínimo de
+  Reabastecimiento no se guardó, se dice exactamente eso: el producto ya existe y el
+  mínimo se termina en Reabastecimiento, sin volver a crearlo.
+*/
+function avisoDelGuardado(editado, minimo) {
+  if (editado) return { icon: "success", title: "Producto actualizado" }
+
+  if (minimo && !minimo.ok) {
+    return {
+      icon: "warning",
+      title: "Producto agregado sin su stock mínimo",
+      text: `El producto y su existencia se guardaron, pero el stock mínimo de ${minimo.ubicacion} no: ${minimo.mensaje} Configúralo en Reabastecimiento; no vuelvas a crear el producto.`,
+    }
+  }
+
+  return { icon: "success", title: "Producto agregado", text: minimo?.ok ? `Stock mínimo en ${minimo.ubicacion}: ${minimo.minimo}.` : undefined }
+}
 
 function Products() {
   const {
@@ -200,6 +221,9 @@ function Products() {
 
   const codigo = useCodigoGenerado({ abierto: modalOpen, esNuevo: !form.id })
 
+  // El mínimo de Reabastecimiento de una ubicación, solo en el alta (0064).
+  const minimoDelAlta = useMinimoDelAlta({ esNuevo: !form.id, ubicacionId })
+
   const filtered = useMemo(() => {
     return products.filter((p) => [p.name, p.category, p.code].some((v) => coincideBusqueda(v, search)))
   }, [products, search])
@@ -239,7 +263,7 @@ function Products() {
     return fila ? fila.quantity : null
   }, [existencias, form.id, ubicacionId])
 
-  const openNew = () => { setForm(conCostos ? { ...emptyForm, costPrice: "" } : emptyForm); setUbicacionId(ubicacionPorOmision()); setImagenElegida(null); codigo.reiniciar(true); setPanelAlta(null); setAvisoAlta(null); setModalOpen(true) }
+  const openNew = () => { setForm(conCostos ? { ...emptyForm, costPrice: "" } : emptyForm); setUbicacionId(ubicacionPorOmision()); setImagenElegida(null); codigo.reiniciar(true); minimoDelAlta.reiniciar(); setPanelAlta(null); setAvisoAlta(null); setModalOpen(true) }
 
   /*
     Al editar, el campo de existencia arranca vacío: vacío es «no cambiar».
@@ -332,6 +356,7 @@ function Products() {
     const cambiaExistencia = form.id ? String(form.stock).trim() !== "" : existencia > 0
 
     if (cambiaExistencia && !ubicacionId) { Swal.fire({ icon: "warning", title: "Falta la ubicación", text: "Elige en qué ubicación se registra la existencia." }); return }
+    if (!form.id && !minimoDelAlta.valido) { Swal.fire({ icon: "warning", title: "Stock mínimo inválido", text: "El stock mínimo de la ubicación debe ser una cantidad entera de 0 en adelante, o quedar vacío." }); return }
     if (form.id && cambiaExistencia && referencia === null) { Swal.fire({ icon: "warning", title: "Sin existencia de referencia", text: "No se pudo leer la existencia de esa ubicación, así que no se puede ajustar desde aquí." }); return }
 
     const data = { ...form, code, name: form.name.trim(), category: form.category.trim(), price: Math.max(0, Number(form.price) || 0), stock: existencia, minStock: Math.max(0, Number.parseInt(form.minStock || 0)) }
@@ -345,12 +370,12 @@ function Products() {
       if (form.id) {
         await editarProducto(form.id, data, imagenElegida, cambiaExistencia ? { ubicacionId, existenciaAnterior: referencia } : {})
       } else {
-        await agregarProducto(data, imagenElegida, { ubicacionId, codigoAutomatico })
+        await agregarProducto(data, imagenElegida, { ubicacionId, codigoAutomatico, alCrear: minimoDelAlta.alCrear })
       }
       setModalOpen(false); setForm(emptyForm); setImagenElegida(null)
       recargarExistencias()
       recargarCostos()
-      Swal.fire({ icon: "success", title: form.id ? "Producto actualizado" : "Producto agregado" })
+      Swal.fire(avisoDelGuardado(Boolean(form.id), minimoDelAlta.tomarResultado()))
     } catch (e) {
       if (e.motivo === "codigo-no-disponible" && e.sugerido) await ofrecerElSiguiente(e)
       else Swal.fire({ icon: "error", title: "No se pudo guardar", text: e.message })
@@ -610,9 +635,11 @@ function Products() {
             />
           </FormField>
 
-          <FormField etiqueta="Stock mínimo" ayuda="Por debajo de esta cantidad el producto se marca como escaso.">
+          <FormField etiqueta="Stock mínimo general" ayuda="Marca el producto como escaso en Inventario y en el Dashboard. No es el mínimo de Reabastecimiento de cada ubicación.">
             <input id="products-stock-minimo" type="number" {...CAMPO_DE_CANTIDAD} min="0" value={form.minStock} onChange={(e) => setForm({ ...form, minStock: e.target.value })} />
           </FormField>
+
+          <CampoDeMinimoDelAlta {...minimoDelAlta} />
 
           <FormField etiqueta="Proveedor" ancho="full">
             <select id="products-proveedor" value={form.supplierId} onChange={(e) => setForm({ ...form, supplierId: e.target.value })}>

@@ -3,8 +3,9 @@ import { FaSignOutAlt, FaTimes } from "react-icons/fa"
 
 import { useAuth } from "../../hooks/useAuth"
 import { useTrasladosPorRecibir } from "../../hooks/useTrasladosPorRecibir"
+import { useReabastecimiento } from "../../hooks/useReabastecimiento"
 import LogoLunacell from "../LogoLunacell"
-import { GRUPOS_DEL_MENU, tieneModulosDebajo } from "./menuDelPanel"
+import { GRUPOS_DEL_MENU, textoDelAviso, tieneModulosDebajo } from "./menuDelPanel"
 import { datosDeLaCuenta, useCerrarSesion } from "./useCerrarSesion"
 
 /*
@@ -33,11 +34,16 @@ function Sidebar({ abierto = false, onCerrar = () => {} }) {
 
   // Los contadores que un módulo puede pedir junto a su nombre (0056).
   const { cantidad: porRecibir } = useTrasladosPorRecibir()
-  const avisos = { "traslados-por-recibir": porRecibir }
+  // Reabastecimiento (0064): la base dice si el usuario lo tiene y cuántos productos esperan.
+  const { resumen } = useReabastecimiento()
+  const avisos = { "traslados-por-recibir": porRecibir, reabastecimiento: resumen.acceso ? resumen.porReabastecer : 0 }
+
+  const visible = (modulo) =>
+    modulo.porUbicacion ? Boolean(resumen.acceso) : hasPermission(modulo.permiso) && (!modulo.soloAdmin || isAdmin)
 
   const gruposVisibles = GRUPOS_DEL_MENU.map((grupo) => ({
     ...grupo,
-    modulos: grupo.modulos.filter((modulo) => hasPermission(modulo.permiso) && (!modulo.soloAdmin || isAdmin)),
+    modulos: grupo.modulos.filter(visible),
   })).filter((grupo) => grupo.modulos.length > 0)
 
   return (
@@ -83,7 +89,7 @@ function Sidebar({ abierto = false, onCerrar = () => {} }) {
                 {avisos[aviso] > 0 && (
                   <span className="sidebar-contador">
                     <span aria-hidden="true">{avisos[aviso]}</span>
-                    <span className="solo-lector">, {avisos[aviso] === 1 ? "1 por recibir" : `${avisos[aviso]} por recibir`}</span>
+                    <span className="solo-lector">, {textoDelAviso(aviso, avisos[aviso])}</span>
                   </span>
                 )}
               </NavLink>

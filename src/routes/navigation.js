@@ -38,6 +38,14 @@ export const NAV_ROUTES = [
     path: "/inventory/transfers",
     permission: PERMISSIONS.INVENTORY_OWN,
   },
+  /*
+    Reabastecimiento (0064) no depende de un permiso sino de la ubicación asignada:
+    sin permiso aquí, nunca es el destino de una redirección.
+  */
+  {
+    path: "/reabastecimiento",
+    permission: null,
+  },
   {
     path: "/clients",
     permission: PERMISSIONS.CLIENTS,

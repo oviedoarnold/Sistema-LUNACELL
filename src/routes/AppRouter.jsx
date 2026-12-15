@@ -12,6 +12,7 @@ import Dashboard from "../pages/Dashboard"
 import Products from "../pages/Products"
 import Inventory from "../pages/Inventory"
 import Transfers from "../pages/Transfers"
+import Reabastecimiento from "../pages/Reabastecimiento"
 import POS from "../pages/POS"
 import Pedidos from "../pages/Pedidos"
 import Liquidaciones from "../pages/Liquidaciones"
@@ -99,6 +100,22 @@ function AppRouter() {
             <ProtectedRoute permission={PERMISSIONS.INVENTORY_OWN}>
               <MainLayout>
                 <Transfers />
+              </MainLayout>
+            </ProtectedRoute>
+          }
+        />
+
+        {/*
+          REABASTECIMIENTO (0064). Sin permiso en la ruta: lo tiene quien trabaja en una
+          ubicación habilitada, y lo decide la base. La página muestra el aviso de sin
+          acceso a quien no lo tiene, y la base no le entrega nada.
+        */}
+        <Route
+          path="/reabastecimiento"
+          element={
+            <ProtectedRoute>
+              <MainLayout>
+                <Reabastecimiento />
               </MainLayout>
             </ProtectedRoute>
           }

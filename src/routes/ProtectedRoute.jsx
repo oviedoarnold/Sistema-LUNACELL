@@ -135,10 +135,12 @@ function ProtectedRoute({
       asumir que el dashboard lo está.
     */
     const fallback =
-      NAV_ROUTES.find((route) =>
-        hasPermission(
-          route.permission
-        )
+      NAV_ROUTES.find(
+        (route) =>
+          route.permission &&
+          hasPermission(
+            route.permission
+          )
       )
 
     if (
