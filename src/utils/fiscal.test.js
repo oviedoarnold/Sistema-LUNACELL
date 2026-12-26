@@ -7,6 +7,10 @@ import {
   getFiscalStatus,
   buildFiscalSnapshot,
   UMBRAL_AVISO,
+  interpretarNumeroDeRango,
+  textoDelRango,
+  formatRangeNumber,
+  validarRangoFiscal,
 } from "./fiscal"
 
 const fiscalValido = {
@@ -185,5 +189,107 @@ describe("buildFiscalSnapshot", () => {
     empresa.cai = "OTRO-CAI-DISTINTO"
 
     expect(snapshot.cai).toBe(fiscalValido.cai)
+  })
+})
+
+/*
+  El caso real: el rango se escribió con el número completo de 16 dígitos
+  y la base lo devuelve como bigint, sin los ceros de la izquierda. Antes se
+  comparaba ese número entero (10100000001) con el correlativo y la
+  configuración respondía «El correlativo 9 es anterior al rango».
+*/
+describe("rango con el número completo del SAR", () => {
+  const conNumeroCompleto = {
+    ...fiscalValido,
+    rtn: "05019026325393",
+    cai: "4E4114-8C7D98-C8F9E0-63BE03-090927-02",
+    rangoDesde: "0000010100000001",
+    rangoHasta: "0000010100001500",
+    fechaLimiteEmision: "2027-04-30",
+  }
+
+  // Como vuelve de la base después de guardarlo.
+  const comoVuelveDeLaBase = { ...conNumeroCompleto, rangoDesde: 10100000001, rangoHasta: 10100001500 }
+
+  it("interpreta el inicio del rango por partes", () => {
+    expect(interpretarNumeroDeRango("0000010100000001")).toEqual({ correlativo: 1, prefijo: "000-001-01" })
+    expect(interpretarNumeroDeRango(10100000001)).toEqual({ correlativo: 1, prefijo: "000-001-01" })
+  })
+
+  it("interpreta el final del rango por partes", () => {
+    expect(interpretarNumeroDeRango("0000010100001500")).toEqual({ correlativo: 1500, prefijo: "000-001-01" })
+    expect(interpretarNumeroDeRango(10100001500)).toEqual({ correlativo: 1500, prefijo: "000-001-01" })
+  })
+
+  it("acepta el número con guiones y sigue leyendo un rango de solo correlativos", () => {
+    expect(interpretarNumeroDeRango("000-001-01-00001500")).toEqual({ correlativo: 1500, prefijo: "000-001-01" })
+    expect(interpretarNumeroDeRango(5000)).toEqual({ correlativo: 5000, prefijo: null })
+  })
+
+  it("rechaza lo que no se puede leer", () => {
+    expect(interpretarNumeroDeRango("")).toBeNull()
+    expect(interpretarNumeroDeRango("00000101000000000")).toBeNull()
+    expect(interpretarNumeroDeRango("0000010100000000")).toBeNull()
+  })
+
+  it("no rechaza el correlativo 00000009 por compararlo con el número completo", () => {
+    for (const fiscal of [conNumeroCompleto, comoVuelveDeLaBase]) {
+      const estado = getFiscalStatus(fiscal, 9, HOY)
+
+      expect(estado.level).toBe("ok")
+      expect(estado.restantes).toBe(1491)
+    }
+  })
+
+  it("reconoce el 00000776 y el 00000777 como dentro del rango", () => {
+    expect(getFiscalStatus(comoVuelveDeLaBase, 776, HOY).level).toBe("ok")
+
+    const estado = getFiscalStatus(comoVuelveDeLaBase, 777, HOY)
+
+    expect(estado.level).toBe("ok")
+    expect(estado.restantes).toBe(723)
+  })
+
+  it("el 00001500 todavía se puede emitir y el 00001501 no", () => {
+    expect(getFiscalStatus(comoVuelveDeLaBase, 1500, HOY).level).toBe("aviso")
+
+    const agotado = getFiscalStatus(comoVuelveDeLaBase, 1501, HOY)
+
+    expect(agotado.level).toBe("bloqueo")
+    expect(agotado.code).toBe("agotado")
+    expect(agotado.message).toContain("000-001-01-00001500")
+  })
+
+  it("el aviso de un correlativo anterior al rango muestra los números completos", () => {
+    const desdeCien = { ...comoVuelveDeLaBase, rangoDesde: "0000010100000100" }
+    const estado = getFiscalStatus(desdeCien, 9, HOY)
+
+    expect(estado.code).toBe("fuera-de-rango")
+    expect(estado.message).toContain("000-001-01-00000009")
+    expect(estado.message).toContain("000-001-01-00000100")
+  })
+
+  it("bloquea un rango de otra numeración que la configurada", () => {
+    const otroPunto = { ...comoVuelveDeLaBase, puntoEmision: "002" }
+
+    expect(validarRangoFiscal(otroPunto)).toContain("000-001-01")
+    expect(getFiscalStatus(otroPunto, 9, HOY).code).toBe("rango-invalido")
+  })
+
+  it("no deja guardar un rango al revés ni ilegible, y sí uno vacío", () => {
+    expect(validarRangoFiscal({ ...conNumeroCompleto, rangoDesde: "0000010100001500", rangoHasta: "0000010100000001" })).toMatch(/mayor/)
+    expect(validarRangoFiscal({ ...conNumeroCompleto, rangoHasta: "abc" })).toMatch(/16 dígitos/)
+    expect(validarRangoFiscal({ ...conNumeroCompleto, rangoDesde: "", rangoHasta: "" })).toBeNull()
+    expect(validarRangoFiscal(conNumeroCompleto)).toBeNull()
+    expect(validarRangoFiscal(comoVuelveDeLaBase)).toBeNull()
+  })
+
+  it("conserva los ceros a la izquierda al mostrar e imprimir", () => {
+    expect(textoDelRango(10100000001)).toBe("0000010100000001")
+    expect(textoDelRango(5000)).toBe("5000")
+    expect(formatRangeNumber(10100000001, {})).toBe("000-001-01-00000001")
+    expect(formatRangeNumber(10100001500, {})).toBe("000-001-01-00001500")
+    expect(formatRangeNumber(5000, { establecimiento: "002" })).toBe("002-001-01-00005000")
+    expect(formatDocumentNumber(777, comoVuelveDeLaBase)).toBe("000-001-01-00000777")
   })
 })

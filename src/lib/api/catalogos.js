@@ -451,6 +451,12 @@ export async function traerEmpresa() {
   return data ? aEmpresaDeApp(data) : null
 }
 
+/*
+  El rango viaja como texto de dígitos y la base lo convierte a bigint. Con
+  Number() un número completo de 16 dígitos puede perder precisión.
+*/
+const digitosDelRango = (valor) => String(valor ?? "").replace(/\D/g, "") || null
+
 export async function actualizarEmpresa(id, empresa) {
   const fiscal = empresa.fiscal || {}
 
@@ -469,8 +475,8 @@ export async function actualizarEmpresa(id, empresa) {
       establecimiento: fiscal.establecimiento || "000",
       punto_emision: fiscal.puntoEmision || "001",
       tipo_documento: fiscal.tipoDocumento || "01",
-      rango_desde: fiscal.rangoDesde === "" ? null : Number(fiscal.rangoDesde),
-      rango_hasta: fiscal.rangoHasta === "" ? null : Number(fiscal.rangoHasta),
+      rango_desde: digitosDelRango(fiscal.rangoDesde),
+      rango_hasta: digitosDelRango(fiscal.rangoHasta),
       fecha_limite_emision: fiscal.fechaLimiteEmision || null,
     })
     .eq("id", id)

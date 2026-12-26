@@ -675,8 +675,24 @@ describe("empresa", () => {
     const fila = falso.datos.empresas[0]
 
     expect(fila.cai).toBe("ABC-123")
-    expect(fila.rango_desde).toBe(1000)
+    // Viaja como texto de dígitos; la base lo convierte a bigint.
+    expect(fila.rango_desde).toBe("1000")
     expect(fila.fecha_limite_emision).toBe("2027-12-31")
+  })
+
+  // Con Number() un número de 16 dígitos puede perder precisión; como texto, no.
+  it("guarda el rango con el número completo del SAR sin tocar sus dígitos", async () => {
+    const falso = montar({ tablas: { empresas: [{ id: "e1", nombre: "Antes" }] } })
+
+    await actualizarEmpresa("e1", {
+      name: "Lunacell",
+      fiscal: { cai: "ABC-123", rangoDesde: "0000010100000001", rangoHasta: "000-001-01-00001500" },
+    })
+
+    const fila = falso.datos.empresas[0]
+
+    expect(fila.rango_desde).toBe("0000010100000001")
+    expect(fila.rango_hasta).toBe("0000010100001500")
   })
 
   /*

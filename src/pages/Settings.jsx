@@ -31,8 +31,10 @@ import {
 import {
   FISCAL_VACIO,
   getFiscalStatus,
+  textoDelRango,
+  validarRangoFiscal,
 } from "../utils/fiscal"
-import { CAMPO_DE_CANTIDAD, CAMPO_DE_IMPORTE } from "../utils/camposNumericos"
+import { CAMPO_DE_IMPORTE } from "../utils/camposNumericos"
 
 const EMPTY_USER_FORM = {
   id: null,
@@ -133,6 +135,10 @@ function buildCompanyForm(company) {
 
     ...FISCAL_VACIO,
     ...(company?.fiscal || {}),
+
+    // Con sus 16 dígitos: la base guarda el rango sin los ceros de la izquierda.
+    rangoDesde: textoDelRango(company?.fiscal?.rangoDesde),
+    rangoHasta: textoDelRango(company?.fiscal?.rangoHasta),
   }
 }
 
@@ -270,6 +276,19 @@ function Settings() {
           "ISV inválido",
         text:
           "La tasa de ISV debe estar entre 0 y 100.",
+      })
+
+      return
+    }
+
+    const problemaDelRango = validarRangoFiscal(companyForm)
+
+    if (problemaDelRango) {
+      Swal.fire({
+        icon: "warning",
+        title:
+          "Rango autorizado inválido",
+        text: problemaDelRango,
       })
 
       return
@@ -1085,10 +1104,11 @@ function Settings() {
                   </label>
 
                   <input id="settings-rango-autorizado-desde"
-                    type="number" {...CAMPO_DE_CANTIDAD}
+                    type="text"
+                    inputMode="numeric"
                     name="rangoDesde"
-                    min="1"
-                    placeholder="1"
+                    maxLength="19"
+                    placeholder="0000010100000001"
                     value={
                       companyForm.rangoDesde
                     }
@@ -1104,10 +1124,11 @@ function Settings() {
                   </label>
 
                   <input id="settings-rango-autorizado-hasta"
-                    type="number" {...CAMPO_DE_CANTIDAD}
+                    type="text"
+                    inputMode="numeric"
                     name="rangoHasta"
-                    min="1"
-                    placeholder="5000"
+                    maxLength="19"
+                    placeholder="0000010100001500"
                     value={
                       companyForm.rangoHasta
                     }

@@ -3,7 +3,7 @@ import {
   getSaleBalance,
 } from "../utils/salesUtils"
 
-import { formatDocumentNumber } from "../utils/fiscal"
+import { formatRangeNumber } from "../utils/fiscal"
 
 import { formatMoney } from "../utils/format"
 import RegaliasDelDocumento from "./documents/RegaliasDelDocumento"
@@ -447,13 +447,13 @@ function InvoiceTemplate({
               Rango autorizado
             </span>
             <b>
-              {formatDocumentNumber(
+              {formatRangeNumber(
                 sale.fiscal
                   .rangoDesde,
                 sale.fiscal
               )}
               {" al "}
-              {formatDocumentNumber(
+              {formatRangeNumber(
                 sale.fiscal
                   .rangoHasta,
                 sale.fiscal
