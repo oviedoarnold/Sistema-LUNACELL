@@ -57,28 +57,29 @@ async function escenario({ proximo = 777, desde = RANGO_DESDE, hasta = RANGO_HAS
     [empresa, desde, hasta, proximo, punto]
   )
 
-  const ubicacion = async (nombre, tipo) =>
-    (await db.query("insert into ubicaciones (empresa_id, nombre, tipo) values ($1, $2, $3) returning id", [empresa, nombre, tipo]))
-      .rows[0].id
+  // La tienda emite factura fiscal; el camión, documento interno.
+  const { rows: lugares } = await db.query(
+    `insert into ubicaciones (empresa_id, nombre, tipo, emite_fiscal)
+     values ($1, 'Tienda', 'tienda', true), ($1, 'Camión 01', 'camion', false)
+     returning id, tipo`,
+    [empresa]
+  )
+  const tienda = lugares.find((l) => l.tipo === "tienda").id
+  const camion = lugares.find((l) => l.tipo === "camion").id
 
-  const tienda = await ubicacion("Tienda", "tienda")
-  const camion = await ubicacion("Camión 01", "camion")
-  await db.query("update ubicaciones set emite_fiscal = true where id = $1", [tienda])
-
-  const producto = (
-    await db.query(
-      `insert into productos (empresa_id, codigo, nombre, precio, costo)
-       values ($1, $2, 'Cargador', 100, 10) returning id`,
-      [empresa, `R-${Math.random().toString(36).slice(2, 10)}`]
-    )
-  ).rows[0].id
-
-  for (const u of [tienda, camion]) {
-    await db.query(
-      "insert into inventario_ubicacion (empresa_id, ubicacion_id, producto_id, cantidad) values ($1, $2, $3, 50)",
-      [empresa, u, producto]
-    )
-  }
+  const { rows: alta } = await db.query(
+    `with nuevo as (
+       insert into productos (empresa_id, codigo, nombre, precio, costo)
+       values ($1, 'R-' || substr(md5(random()::text), 1, 8), 'Cargador', 100, 10)
+       returning id
+     ), existencia as (
+       insert into inventario_ubicacion (empresa_id, ubicacion_id, producto_id, cantidad)
+       select $1, u, nuevo.id, 50 from nuevo, unnest($2::uuid[]) u
+     )
+     select id from nuevo`,
+    [empresa, [tienda, camion]]
+  )
+  const producto = alta[0].id
 
   const vendedor = await crearVendedor(db, { empresa, ubicacion: tienda, permisos: ["pos", "quotes"] })
   const otro = await crearVendedor(db, { empresa, ubicacion: tienda, permisos: ["pos"] })
