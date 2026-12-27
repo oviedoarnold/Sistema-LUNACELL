@@ -115,6 +115,17 @@ const aAnulacionDeApp = (dato) => {
   }
 }
 
+/*
+  Establecimiento, punto y tipo del número emitido (000-001-01-00000777). Con
+  ellos el rango guardado como solo correlativo se imprime con el prefijo de
+  la propia factura y no con el configurado hoy.
+*/
+function prefijoDelNumero(numero) {
+  const partes = /^(\d{3})-(\d{3})-(\d{2})-\d+$/.exec(String(numero || ""))
+
+  return partes ? { establecimiento: partes[1], puntoEmision: partes[2], tipoDocumento: partes[3] } : {}
+}
+
 export function aVentaDeApp(fila, empresa) {
   const nombreCliente = fila.nombre_cliente || "Consumidor Final"
 
@@ -190,6 +201,12 @@ export function aVentaDeApp(fila, empresa) {
       Boolean(String(fila.cai_emision || "").trim())
         ? {
             cai: fila.cai_emision || "",
+            /*
+              El RTN del emisor no se copia en la venta: es el de la empresa,
+              también al reimprimir. Sin él la factura guardada salía sin RTN.
+            */
+            rtn: empresa?.fiscal?.rtn || "",
+            ...prefijoDelNumero(fila.numero_factura),
             rangoDesde: fila.rango_desde_emision ?? "",
             rangoHasta: fila.rango_hasta_emision ?? "",
             fechaLimiteEmision: fila.fecha_limite_emision_emision || "",
@@ -202,6 +219,9 @@ export function aVentaDeApp(fila, empresa) {
       name: empresa?.name || "",
       address: empresa?.address || "",
       phone: empresa?.phone || "",
+      // Razón social y correo (0066). Vacíos mientras la 0066 no esté instalada.
+      razonSocial: empresa?.razonSocial || "",
+      correo: empresa?.correo || "",
       currency: empresa?.currency || "L",
       taxRate: Number(fila.tasa_isv),
     },

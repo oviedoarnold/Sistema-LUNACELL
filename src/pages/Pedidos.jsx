@@ -5,8 +5,7 @@ import { FaEye, FaInbox } from "react-icons/fa"
 
 import EmptyState from "../components/crud/EmptyState"
 import PageHeader from "../components/crud/PageHeader"
-import InvoiceTemplate from "../components/InvoiceTemplate"
-import DocumentPreviewModal from "../components/documents/DocumentPreviewModal"
+import VentanaDeVenta from "../components/documents/VentanaDeVenta"
 import DetalleDePedido from "../components/pedidos/DetalleDePedido"
 import FormularioDeCancelacion from "../components/pedidos/FormularioDeCancelacion"
 import PedidosConsolidados from "../components/pedidos/PedidosConsolidados"
@@ -549,16 +548,8 @@ function Pedidos() {
         />
       )}
 
-      <DocumentPreviewModal
-        open={Boolean(factura)}
-        title="Factura"
-        fileName={`Factura-${factura?.invoiceNumber || "pedido"}.pdf`}
-        printTitle="Factura"
-        canExport
-        onClose={() => setFacturaId(null)}
-      >
-        <InvoiceTemplate sale={factura} />
-      </DocumentPreviewModal>
+      {/* Factura o documento interno: lo decide quien factura, no el pedido. */}
+      <VentanaDeVenta sale={factura} onClose={() => setFacturaId(null)} />
     </div>
   )
 }

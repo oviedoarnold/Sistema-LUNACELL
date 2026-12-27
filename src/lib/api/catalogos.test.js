@@ -730,6 +730,36 @@ describe("empresa", () => {
     await expect(actualizarEmpresa("e1", { name: "x" })).rejects.toThrow(/No se guardaron los datos de la empresa/)
   })
 
+  /*
+    Razón social y correo (0066). Sin la 0066 la fila no trae las columnas:
+    no se piden ni se envían, así guardar sigue funcionando. Con ella, sí.
+  */
+  it("sin la 0066 no envía razón social ni correo", async () => {
+    const falso = montar({ tablas: { empresas: [{ id: "e1", nombre: "Antes" }] } })
+    const empresa = aEmpresaDeApp({ id: "e1", nombre: "Antes" })
+
+    expect(empresa.tieneDatosDeContacto).toBe(false)
+
+    await actualizarEmpresa("e1", { ...empresa, name: "Lunacell", razonSocial: "X", correo: "x@ejemplo.test" })
+
+    expect(falso.datos.empresas[0]).not.toHaveProperty("razon_social")
+    expect(falso.datos.empresas[0]).not.toHaveProperty("correo")
+  })
+
+  it("con la 0066 lee y guarda razón social y correo", async () => {
+    const fila = { id: "e1", nombre: "Antes", razon_social: "", correo: "" }
+    const falso = montar({ tablas: { empresas: [fila] } })
+    const empresa = aEmpresaDeApp(fila)
+
+    expect(empresa.tieneDatosDeContacto).toBe(true)
+
+    await actualizarEmpresa("e1", { ...empresa, name: "Lunacell", razonSocial: "  Comercial Ficticia S. de R.L. ", correo: "ventas@ejemplo.test" })
+
+    expect(falso.datos.empresas[0].razon_social).toBe("Comercial Ficticia S. de R.L.")
+    expect(falso.datos.empresas[0].correo).toBe("ventas@ejemplo.test")
+    expect(aEmpresaDeApp(falso.datos.empresas[0])).toMatchObject({ razonSocial: "Comercial Ficticia S. de R.L.", correo: "ventas@ejemplo.test" })
+  })
+
   it("sin la empresa cargada no intenta guardar", async () => {
     const falso = montar({ tablas: { empresas: [{ id: "e1", nombre: "Antes" }] } })
 

@@ -1036,7 +1036,7 @@ describe("POS: validación previa a facturar", () => {
     verVistaPrevia()
 
     await waitFor(() =>
-      expect(screen.getByText(/vista previa de factura/i)).toBeInTheDocument()
+      expect(screen.getByRole("dialog", { name: /vista previa/i })).toBeInTheDocument()
     )
     expect(avisoDeExistencias()).toBeUndefined()
   })
@@ -1051,7 +1051,8 @@ describe("POS: validación previa a facturar", () => {
 
     verVistaPrevia()
 
-    const vista = await screen.findByRole("dialog", { name: /vista previa de factura/i })
+    // Antes de guardar no se sabe si será factura: se llama «Vista previa», sin más.
+    const vista = await screen.findByRole("dialog", { name: /^vista previa$/i })
 
     for (const texto of [EMPRESA_PRUEBA.nombre, EMPRESA_PRUEBA.direccion, EMPRESA_PRUEBA.telefono, "VISTA PREVIA"]) {
       expect(within(vista).getAllByText(texto, { exact: false }).length).toBeGreaterThan(0)

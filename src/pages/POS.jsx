@@ -40,6 +40,7 @@ import { usePreciosDeCliente } from "../hooks/usePreciosDeCliente"
 import { totalesDe } from "../lib/sinConexion/venta"
 import { useClienteDelDocumento } from "../hooks/useClienteDelDocumento"
 import DocumentPreviewModal from "../components/documents/DocumentPreviewModal"
+import VentanaDeVenta from "../components/documents/VentanaDeVenta"
 import ComprobanteProvisional from "../components/sinConexion/ComprobanteProvisional"
 import EstadoSinConexion from "../components/sinConexion/EstadoSinConexion"
 import PrecioDeLinea from "../components/pos/PrecioDeLinea"
@@ -816,6 +817,7 @@ function POS() {
   const buildPreviewSale = () => ({
     invoiceNumber: "VISTA PREVIA",
     date: todayForDisplay(),
+    locationId: ubicacionId || null,
 
     company: {
       name: company?.name || "",
@@ -1289,6 +1291,12 @@ function POS() {
 
       const invoiceForDisplay = {
         ...createdSale,
+
+        /*
+          Con qué se cobró, para el ticket. La base guarda los medios, pero
+          solo el administrador puede leerlos: al reimprimir no aparecen.
+        */
+        cobros: cobrosDeLaVenta(),
 
         clientPhone:
           selectedClient?.phone ||
@@ -1956,19 +1964,30 @@ function POS() {
         guardando={guardandoCliente}
       />
 
+      {/*
+        La venta ya guardada: factura (ticket o carta) o documento interno,
+        según lo que decidió la base. Imprimirla no crea otra venta.
+      */}
+      <VentanaDeVenta
+        open={previewOpen && previewMode === "saved"}
+        sale={previewMode === "saved" ? previewSale : null}
+        onClose={() => {
+          setPreviewOpen(false)
+          setPreviewSale(null)
+        }}
+      />
+
+      {/*
+        Antes de guardar todavía no se sabe si será factura: lo decide la base.
+        Por eso la vista previa no se llama «Factura» ni se puede exportar.
+      */}
       <DocumentPreviewModal
-        open={previewOpen && !!previewSale}
-        title={
-          previewMode === "saved" ? "Factura" : "Vista previa de factura"
-        }
-        fileName={
-          previewMode === "saved"
-            ? `Factura-${previewSale?.invoiceNumber || "venta"}.pdf`
-            : "Vista-previa-factura.pdf"
-        }
-        printTitle="Factura"
-        canExport={previewMode === "saved"}
-        onConfirm={previewMode === "preview" ? confirmPreviewSale : undefined}
+        open={previewOpen && previewMode !== "saved" && !!previewSale}
+        title="Vista previa"
+        fileName="Vista-previa.pdf"
+        printTitle="Vista previa"
+        canExport={false}
+        onConfirm={confirmPreviewSale}
         confirmLabel={modoSinConexion ? "Guardar venta sin conexión" : "Generar factura"}
         confirmDisabled={mediosSinCuadrar}
         onClose={() => {
@@ -1979,7 +1998,7 @@ function POS() {
         {previewSale?.sinConexion ? (
           <ComprobanteProvisional venta={previewSale.venta} empresa={copiaLocal?.empresa} vistaPrevia />
         ) : (
-          <InvoiceTemplate sale={previewSale} />
+          <InvoiceTemplate sale={previewSale} vistaPrevia />
         )}
       </DocumentPreviewModal>
 

@@ -1,0 +1,240 @@
+import { formatRangeNumber } from "../../utils/fiscal"
+import { hora } from "../../utils/format"
+import { etiquetaDelCargo, etiquetaDelMedio } from "../../utils/mediosDePago"
+import { totalEnLetras } from "../../utils/numeroALetras"
+import { ANCHOS_DE_TICKET, EJEMPLARES } from "../../utils/papelDeFactura"
+import { motivoParaLeer } from "../../utils/regalias"
+import {
+  abonadoDe,
+  abonosDe,
+  ajustesDe,
+  estadoDe,
+  formaDePagoDe,
+  importe,
+  importesDelRenglon,
+  nombreDelClienteDe,
+  renglonesDe,
+  saldoDe,
+  tasasDelDocumento,
+  totalAPagarDe,
+} from "./datosDelDocumento"
+import { ESTILOS_DEL_TICKET } from "./estilosDelTicket"
+import { useLogoEnUnaTinta } from "./logoEnUnaTinta"
+
+/*
+  La factura fiscal en papel de ticket (impresora térmica de 80 o 58 mm).
+
+  Solo la usa una venta fiscal: el documento interno sigue en hoja carta.
+  Muestra los importes que guardó la venta, sin recalcular ninguno; la única
+  suma es la del total más el cargo por medio de pago, igual que la carta.
+
+  El orden sigue lo que pide una factura del SAR: emisor, CAI, número, fecha,
+  cliente, productos, totales, pagos, rango autorizado y destino del ejemplar.
+*/
+
+// El símbolo del logo (la media luna con el teléfono): se lee pequeño y en una tinta.
+const LOGO = "/brand/lunacell-simbolo.png"
+
+const esConsumidorFinal = (nombre) => !nombre.trim() || /^consumidor final$/i.test(nombre.trim())
+
+function Fila({ etiqueta, valor, largo = false, className = "" }) {
+  return (
+    <div className={className ? `tk-fila ${className}` : "tk-fila"}>
+      <span>{etiqueta}</span>
+      <b className={largo ? "tk-largo" : undefined}>{valor}</b>
+    </div>
+  )
+}
+
+function Emisor({ empresa, fiscal }) {
+  const logo = useLogoEnUnaTinta(LOGO)
+
+  return (
+    <header>
+      <img src={logo || LOGO} alt="LunaCell & Asociados" className={logo ? "tk-logo" : "tk-logo tk-logo-gris"} />
+
+      {empresa.name && <p className="tk-comercial">{empresa.name}</p>}
+      {empresa.razonSocial && <p className="tk-razon">{empresa.razonSocial}</p>}
+      {fiscal.rtn && <p className="tk-dato">RTN: {fiscal.rtn}</p>}
+      {empresa.address && <p className="tk-dato">{empresa.address}</p>}
+      {empresa.phone && <p className="tk-dato">Tel: {empresa.phone}</p>}
+      {empresa.correo && <p className="tk-dato">{empresa.correo}</p>}
+    </header>
+  )
+}
+
+function Productos({ renglones }) {
+  return (
+    <section aria-label="Productos">
+      <div className="tk-fila tk-encabezado">
+        <span>PRODUCTO</span>
+        <b>TOTAL L</b>
+      </div>
+
+      {renglones.map((item, indice) => {
+        const { cantidad, precio, total } = importesDelRenglon(item)
+
+        return (
+          <div className="tk-renglon" key={item.productId ?? item.id ?? `${item.name}-${indice}`}>
+            <p className="tk-producto">{item.name}</p>
+            <Fila
+              className="tk-detalle"
+              etiqueta={`${cantidad} x ${importe(precio)}${item.code ? ` · ${item.code}` : ""}`}
+              valor={importe(total)}
+            />
+          </div>
+        )
+      })}
+    </section>
+  )
+}
+
+function Regalias({ regalias, anulada }) {
+  if (!regalias?.length) return null
+
+  const { motivo, detalleMotivo } = regalias[0]
+
+  return (
+    <section aria-label="Regalías y cortesías">
+      <hr className="tk-sep" />
+      <p className="tk-subtitulo">REGALÍAS / CORTESÍAS</p>
+      {regalias.map((r) => (
+        <div className="tk-renglon" key={r.productId ?? r.name}>
+          <p className="tk-producto">{r.name}</p>
+          <Fila className="tk-detalle" etiqueta={`${r.qty}${r.code ? ` · ${r.code}` : ""}`} valor="SIN CARGO" />
+        </div>
+      ))}
+      {motivo && <p className="tk-nota">Motivo: {motivoParaLeer(motivo, detalleMotivo)}</p>}
+      {anulada && <p className="tk-nota">Documento anulado: la regalía se entregó y no volvió al inventario.</p>}
+    </section>
+  )
+}
+
+function Totales({ sale }) {
+  const tasa = Number(sale.taxRate ?? sale.company?.taxRate ?? 0)
+  const cargo = Number(sale.cargo || 0)
+  const total = totalAPagarDe(sale)
+
+  return (
+    <section aria-label="Totales">
+      <Fila etiqueta={tasa > 0 ? `Importe gravado ${tasa} %` : "Subtotal"} valor={importe(sale.subtotal)} />
+      <Fila etiqueta={`ISV ${tasa} %`} valor={importe(sale.tax)} />
+      {cargo > 0 && <Fila etiqueta={etiquetaDelCargo(tasasDelDocumento(sale))} valor={importe(cargo)} />}
+      <Fila className="tk-total" etiqueta="TOTAL L" valor={importe(total)} />
+      <p className="tk-letras">{totalEnLetras(total)}</p>
+    </section>
+  )
+}
+
+function Pagos({ sale, credito }) {
+  const medios = Array.isArray(sale.cobros) ? sale.cobros : []
+  const abonos = abonosDe(sale)
+  const ajustes = ajustesDe(sale)
+
+  if (!medios.length && !abonos.length && !ajustes.length && !credito) return null
+
+  return (
+    <section aria-label="Pagos">
+      <hr className="tk-sep" />
+      {medios.map((c) => (
+        <Fila key={c.medio} etiqueta={etiquetaDelMedio(c.medio)} valor={importe(c.monto)} />
+      ))}
+      {abonos.map((a, i) => (
+        <Fila key={a.id ?? i} etiqueta={`Abono${a.date ? ` ${a.date}` : ""}`} valor={importe(a.amount)} />
+      ))}
+      {ajustes.map((a, i) => (
+        <Fila key={a.id ?? `ajuste-${i}`} etiqueta="Ajuste por devolución" valor={importe(a.amount)} />
+      ))}
+      {credito && (
+        <>
+          <Fila etiqueta="Abonado" valor={importe(abonadoDe(sale))} />
+          <Fila className="tk-saldo" etiqueta="SALDO PENDIENTE L" valor={importe(saldoDe(sale))} />
+        </>
+      )}
+    </section>
+  )
+}
+
+function TicketDeFactura({ sale, ancho = 80, ejemplar = "original", leyenda = "" }) {
+  if (!sale?.fiscal) return null
+
+  const fiscal = sale.fiscal
+  const empresa = sale.company || {}
+  const medida = ANCHOS_DE_TICKET[ancho] || ANCHOS_DE_TICKET[80]
+  const credito = formaDePagoDe(sale) === "credito"
+  const estado = estadoDe(sale)
+  const anulada = estado === "anulada"
+  const cliente = nombreDelClienteDe(sale)
+  const fecha = sale.isoDate ? `${sale.date} ${hora(sale.isoDate)}` : sale.date
+
+  return (
+    <div className="tk" style={{ "--tk-ancho": `${medida.imprimible}mm` }} data-ancho-de-papel={medida.papel}>
+      <style>{ESTILOS_DEL_TICKET}</style>
+
+      {leyenda && <p className="tk-leyenda">{leyenda}</p>}
+
+      <Emisor empresa={empresa} fiscal={fiscal} />
+
+      <hr className="tk-sep" />
+      <Fila etiqueta="CAI" valor={fiscal.cai} largo />
+      <hr className="tk-sep" />
+
+      <p className="tk-titulo">FACTURA</p>
+      <p className="tk-numero">{sale.invoiceNumber}</p>
+
+      {anulada && (
+        <div className="tk-sello" role="note">
+          DOCUMENTO ANULADO
+          {sale.anulacion && (
+            <span>
+              Anulado el {sale.anulacion.fecha} · Motivo: {sale.anulacion.motivo}
+            </span>
+          )}
+        </div>
+      )}
+
+      <hr className="tk-sep" />
+      <Fila etiqueta="Fecha" valor={fecha} />
+      <Fila etiqueta="Condición" valor={credito ? "CRÉDITO" : "CONTADO"} />
+      {credito && sale.dueDate && <Fila etiqueta="Vence" valor={sale.dueDate} />}
+      <Fila etiqueta="Cliente" valor={esConsumidorFinal(cliente) ? "CONSUMIDOR FINAL" : cliente} largo />
+      {sale.rtn && <Fila etiqueta="RTN cliente" valor={sale.rtn} />}
+      {sale.soldBy && <Fila etiqueta="Vendedor" valor={sale.soldBy} largo />}
+
+      <hr className="tk-sep" />
+      <Productos renglones={renglonesDe(sale)} />
+      <Regalias regalias={sale.regalias} anulada={anulada} />
+
+      <hr className="tk-sep" />
+      <Totales sale={sale} />
+      <Pagos sale={sale} credito={credito} />
+
+      {estado === "pendiente" && (
+        <div className="tk-sello">
+          PENDIENTE DE PAGO
+          {sale.dueDate && <span>Vence el {sale.dueDate}</span>}
+        </div>
+      )}
+
+      <hr className="tk-sep" />
+      <Fila
+        etiqueta="Rango autorizado"
+        valor={
+          <>
+            <span className="tk-entero">{formatRangeNumber(fiscal.rangoDesde, fiscal)}</span> al{" "}
+            <span className="tk-entero">{formatRangeNumber(fiscal.rangoHasta, fiscal)}</span>
+          </>
+        }
+        largo
+      />
+      <Fila etiqueta="Fecha límite de emisión" valor={fiscal.fechaLimiteEmision} />
+
+      {credito && <p className="tk-firma">Recibí conforme: nombre y firma</p>}
+
+      <p className="tk-ejemplar">{EJEMPLARES[ejemplar] || EJEMPLARES.original}</p>
+      <p className="tk-gracias">¡Gracias por su compra!</p>
+    </div>
+  )
+}
+
+export default TicketDeFactura

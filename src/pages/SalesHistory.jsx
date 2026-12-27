@@ -26,9 +26,7 @@ import DevolucionModal from "../components/ventas/DevolucionModal"
 
 import { ProductContext } from "../context/contexts"
 
-import InvoiceTemplate from "../components/InvoiceTemplate"
-import { nombreDelDocumento } from "../lib/nombreDelDocumento"
-import DocumentPreviewModal from "../components/documents/DocumentPreviewModal"
+import VentanaDeVenta from "../components/documents/VentanaDeVenta"
 
 import EmptyState from "../components/crud/EmptyState"
 import PageHeader from "../components/crud/PageHeader"
@@ -701,40 +699,10 @@ function SalesHistory() {
         El título de la ventana, el del trabajo de impresión y el nombre del
         PDF siguen la misma regla que la cabecera del documento: un archivo
         llamado «Factura-VTA-000009.pdf» afirma por sí solo algo que no es
-        cierto, y el nombre del archivo sobrevive a la pantalla.
+        cierto, y el nombre del archivo sobrevive a la pantalla. La factura
+        fiscal sale en ticket o carta según el papel de este dispositivo.
       */}
-      <DocumentPreviewModal
-        open={
-          !!selectedSale
-        }
-        title={
-          selectedSale
-            ? `${nombreDelDocumento(selectedSale)} ${selectedSale.invoiceNumber}`
-            : "Documento"
-        }
-        fileName={`${
-          selectedSale
-            ? nombreDelDocumento(selectedSale)
-            : "Documento"
-        }-${selectedSale?.invoiceNumber || "documento"}.pdf`}
-        printTitle={
-          selectedSale
-            ? `${nombreDelDocumento(selectedSale)} ${selectedSale.invoiceNumber}`
-            : "Documento"
-        }
-        canExport
-        onClose={() =>
-          setSelectedSale(
-            null
-          )
-        }
-      >
-        <InvoiceTemplate
-          sale={
-            selectedSale
-          }
-        />
-      </DocumentPreviewModal>
+      <VentanaDeVenta sale={selectedSale} onClose={() => setSelectedSale(null)} />
 
       {porAnular && (
         <AnularVentaModal

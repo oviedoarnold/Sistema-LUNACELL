@@ -130,6 +130,8 @@ function buildCompanyForm(company) {
     name: company?.name || "",
     address: company?.address || "",
     phone: company?.phone || "",
+    razonSocial: company?.razonSocial || "",
+    correo: company?.correo || "",
     currency: company?.currency || "L",
     taxRate: company?.taxRate ?? 15,
 
@@ -303,6 +305,10 @@ function Settings() {
         phone,
         currency,
         taxRate,
+        // Solo con la 0066 instalada: sin esas columnas no se envían.
+        tieneDatosDeContacto: Boolean(company?.tieneDatosDeContacto),
+        razonSocial: companyForm.razonSocial,
+        correo: companyForm.correo,
 
         fiscal: {
           rtn: companyForm.rtn.trim(),
@@ -952,6 +958,35 @@ function Settings() {
                   required
                 />
               </div>
+
+              {/* Razón social y correo para la factura: solo existen con la 0066 instalada. */}
+              {company?.tieneDatosDeContacto && (
+                <>
+                  <div className="field">
+                    <label htmlFor="settings-razon-social">Razón social</label>
+                    <input
+                      id="settings-razon-social"
+                      type="text"
+                      name="razonSocial"
+                      maxLength={200}
+                      value={companyForm.razonSocial}
+                      onChange={handleCompanyChange}
+                    />
+                  </div>
+
+                  <div className="field">
+                    <label htmlFor="settings-correo">Correo de la factura</label>
+                    <input
+                      id="settings-correo"
+                      type="email"
+                      name="correo"
+                      maxLength={120}
+                      value={companyForm.correo}
+                      onChange={handleCompanyChange}
+                    />
+                  </div>
+                </>
+              )}
 
               <div className="field">
                 <label htmlFor="settings-simbolo-de-moneda">

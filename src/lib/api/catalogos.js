@@ -418,6 +418,14 @@ export const aEmpresaDeApp = (fila) => ({
   name: fila.nombre,
   address: fila.direccion || "",
   phone: fila.telefono || "",
+  /*
+    Razón social y correo para la factura (0066). Sin la 0066 la fila no trae
+    esas columnas: tieneDatosDeContacto queda en falso, Configuración no los
+    pide y al guardar no se envían, así la pantalla sigue funcionando.
+  */
+  tieneDatosDeContacto: "razon_social" in fila && "correo" in fila,
+  razonSocial: fila.razon_social || "",
+  correo: fila.correo || "",
   currency: fila.moneda || "L",
   taxRate: Number(fila.tasa_isv) || 0,
   // El porcentaje adicional de tarjeta y enlace (0044). Lo cambia solo configurarCargosPorMedio().
@@ -478,6 +486,9 @@ export async function actualizarEmpresa(id, empresa) {
       rango_desde: digitosDelRango(fiscal.rangoDesde),
       rango_hasta: digitosDelRango(fiscal.rangoHasta),
       fecha_limite_emision: fiscal.fechaLimiteEmision || null,
+      ...(empresa.tieneDatosDeContacto
+        ? { razon_social: String(empresa.razonSocial || "").trim(), correo: String(empresa.correo || "").trim() }
+        : {}),
     })
     .eq("id", id)
     .select("id")

@@ -2,6 +2,7 @@ import { act, render, waitFor } from "@testing-library/react"
 import { expect } from "vitest"
 
 import { crearSupabaseFalso } from "./supabaseFalso"
+import { toISODateInDays } from "../utils/format"
 
 /*
   Monta una pantalla completa sobre el doble de Supabase.
@@ -38,7 +39,12 @@ export const EMPRESA_PRUEBA = {
   tipo_documento: "01",
   rango_desde: 1,
   rango_hasta: 5000,
-  fecha_limite_emision: "2027-12-31",
+  /*
+    Un año a partir de hoy: el CAI de la empresa de prueba siempre está
+    vigente. Con una fecha fija, las pruebas empezarían a fallar el día
+    siguiente a esa fecha sin que nada hubiera cambiado.
+  */
+  fecha_limite_emision: toISODateInDays(365),
   proximo_correlativo_factura: 1000,
   proximo_correlativo_cotizacion: 2000,
   proximo_correlativo_interno: 3000,
@@ -108,6 +114,8 @@ export function aFilaDeEmpresa(empresa, { correlativoFactura = 1000 } = {}) {
     proximo_correlativo_factura: correlativoFactura,
     proximo_correlativo_cotizacion: 2000,
     proximo_correlativo_interno: 3000,
+    // Razón social y correo solo existen con la 0066: sin ellos la fila es la de antes.
+    ...(empresa.razonSocial === undefined ? {} : { razon_social: empresa.razonSocial, correo: empresa.correo || "" }),
   }
 }
 

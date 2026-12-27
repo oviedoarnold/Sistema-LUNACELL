@@ -11,3 +11,10 @@
 */
 export const nombreDelDocumento = (venta) =>
   venta?.fiscal ? "Factura" : "Documento"
+
+// «Factura 000-001-01-00000777» o «Documento VTA-000009».
+export const tituloDeLaVenta = (venta) =>
+  venta ? `${nombreDelDocumento(venta)} ${venta.invoiceNumber || ""}`.trim() : "Documento"
+
+// «Factura-000-001-01-00000777.pdf» o «Documento-VTA-000009.pdf».
+export const archivoDeLaVenta = (venta) => `${nombreDelDocumento(venta)}-${venta?.invoiceNumber || "documento"}.pdf`
