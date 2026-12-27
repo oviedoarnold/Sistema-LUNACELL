@@ -18,6 +18,7 @@ import { claseDelConsolidado } from "../../utils/coloresDeEstado"
 import { conReintento } from "../../utils/conReintento"
 import { fechaYHora, formatMoney } from "../../utils/format"
 import { claveDeIdempotencia } from "../../utils/ids"
+import { avisoDelDocumento } from "../../lib/nombreDelDocumento"
 
 /*
   Pedidos consolidados (0061), dentro del módulo Pedidos: cada uno con su número PCO,
@@ -37,6 +38,13 @@ const FILTROS = [
 
 const hoyEnHonduras = () =>
   new Intl.DateTimeFormat("en-CA", { timeZone: "America/Tegucigalpa", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date())
+
+// «Factura … emitida» solo si la base la emitió como fiscal (misma regla que los títulos).
+const tituloDelConsolidado = (c) => {
+  if (c.esFiscal === null) return `Documento ${c.numeroFactura} emitido`
+
+  return c.esFiscal ? `${avisoDelDocumento({ fiscal: true })} ${c.numeroFactura} emitida` : `${avisoDelDocumento({ fiscal: false })} ${c.numeroFactura} emitido`
+}
 
 // El resumen financiero antes de facturar, y el vencimiento que confirma el destino si es a crédito.
 async function confirmarFactura(c) {
@@ -167,8 +175,8 @@ function PedidosConsolidados({ sinConexion, alFacturar }) {
       sinRespuesta: "La factura pudo haberse emitido o no.",
       tituloDelError: "No se pudo facturar el pedido",
       exito: (c) => ({
-        title: c.yaFacturado ? `${c.numero} ya estaba facturado` : `Factura ${c.numeroFactura} emitida`,
-        text: `Una sola factura para los ${c.envios} envíos de ${c.numero}.`,
+        title: c.yaFacturado ? `${c.numero} ya estaba facturado` : tituloDelConsolidado(c),
+        text: `${c.esFiscal ? "Una sola factura" : "Un solo documento"} para los ${c.envios} envíos de ${c.numero}.`,
       }),
     })
   }

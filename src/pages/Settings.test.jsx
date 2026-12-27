@@ -236,6 +236,27 @@ describe("Settings: guardar los datos de la empresa", () => {
   })
 })
 
+describe("Settings: razón social y correo de la factura (0066)", () => {
+  it("sin la 0066 no los pide", async () => {
+    await renderSettings()
+
+    expect(screen.queryByLabelText("Razón social")).toBeNull()
+    expect(screen.queryByLabelText("Correo de la factura")).toBeNull()
+  })
+
+  it("con la 0066 los muestra y los guarda", async () => {
+    const falso = await renderSettings({ empresa: { ...EMPRESA, razonSocial: "", correo: "" } })
+    const Swal = (await import("sweetalert2")).default
+
+    fireEvent.change(screen.getByLabelText("Razón social"), { target: { name: "razonSocial", value: "Comercial Ficticia S. de R.L." } })
+    fireEvent.change(screen.getByLabelText("Correo de la factura"), { target: { name: "correo", value: "ventas@ejemplo.test" } })
+    fireEvent.click(screen.getByRole("button", { name: "Guardar cambios" }))
+
+    await waitFor(() => expect(Swal.fire.mock.calls.map(([o]) => o?.title)).toContain("Configuración guardada"))
+    expect(falso.datos.empresas[0]).toMatchObject({ razon_social: "Comercial Ficticia S. de R.L.", correo: "ventas@ejemplo.test" })
+  })
+})
+
 describe("Settings: datos fiscales", () => {
   it("avisa cuando no hay CAI configurado", async () => {
     await renderSettings()

@@ -66,6 +66,118 @@ export function formatDocumentNumber(correlativo, fiscal = {}) {
 }
 
 /*
+  El rango autorizado se guarda de una de dos formas:
+
+  - solo el correlativo (hasta 8 dígitos), o
+  - el número completo del SAR sin guiones, 16 dígitos:
+    establecimiento (3) + punto (3) + tipo (2) + correlativo (8).
+
+  La columna es bigint, así que 0000010100000001 vuelve de la base como
+  10100000001: por eso todo lo que pasa de 8 dígitos se rellena a 16 y se
+  lee por partes, como texto. Convertir el número completo con Number() y
+  compararlo con el correlativo es justo el error que esto corrige.
+
+  Devuelve { correlativo, prefijo } —prefijo es "000-001-01" o null si solo
+  vino el correlativo— o null si el valor no se puede leer.
+*/
+export function interpretarNumeroDeRango(valor) {
+  const digitos = String(valor ?? "").replace(/\D/g, "")
+
+  if (!digitos || digitos.length > 16) {
+    return null
+  }
+
+  if (digitos.length <= 8) {
+    const correlativo = Number(digitos)
+
+    return correlativo >= 1 ? { correlativo, prefijo: null } : null
+  }
+
+  const completo = digitos.padStart(16, "0")
+  const correlativo = Number(completo.slice(8))
+
+  if (correlativo < 1) {
+    return null
+  }
+
+  return {
+    correlativo,
+    prefijo: `${completo.slice(0, 3)}-${completo.slice(3, 6)}-${completo.slice(6, 8)}`,
+  }
+}
+
+function prefijoConfigurado(fiscal = {}) {
+  return `${soloDigitos(fiscal.establecimiento, 3, "000")}-${soloDigitos(
+    fiscal.puntoEmision,
+    3,
+    "001"
+  )}-${soloDigitos(fiscal.tipoDocumento, 2, "01")}`
+}
+
+/*
+  El valor del rango como se muestra en el formulario: el número completo
+  con sus 16 dígitos, o el correlativo tal como se guardó.
+*/
+export function textoDelRango(valor) {
+  const digitos = String(valor ?? "").replace(/\D/g, "")
+
+  return digitos.length > 8 && digitos.length <= 16 ? digitos.padStart(16, "0") : digitos
+}
+
+/*
+  El número del rango como se imprime: 000-001-01-00000001. El número
+  completo lleva su propio establecimiento, punto y tipo; el correlativo
+  solo, los configurados.
+*/
+export function formatRangeNumber(valor, fiscal = {}) {
+  const leido = interpretarNumeroDeRango(valor)
+
+  if (!leido) {
+    return String(valor ?? "")
+  }
+
+  return leido.prefijo
+    ? `${leido.prefijo}-${padCorrelativo(leido.correlativo)}`
+    : formatDocumentNumber(leido.correlativo, fiscal)
+}
+
+/*
+  Por qué no se puede guardar el rango, o null si se puede. Vacío es
+  válido: la empresa todavía no tiene numeración autorizada.
+*/
+export function validarRangoFiscal(fiscal = {}) {
+  const vacio = (v) => String(v ?? "").trim() === ""
+
+  if (vacio(fiscal.rangoDesde) && vacio(fiscal.rangoHasta)) {
+    return null
+  }
+
+  // Sin inicio, el rango empieza en el primer correlativo (igual que la base).
+  const desde = vacio(fiscal.rangoDesde)
+    ? { correlativo: 1, prefijo: null }
+    : interpretarNumeroDeRango(fiscal.rangoDesde)
+  const hasta = interpretarNumeroDeRango(fiscal.rangoHasta)
+
+  if (!desde || !hasta) {
+    return "Escribe el rango con el correlativo o con el número completo de 16 dígitos que figura en la autorización, sin guiones."
+  }
+
+  const prefijo = prefijoConfigurado(fiscal)
+
+  for (const leido of [desde, hasta]) {
+    if (leido.prefijo && leido.prefijo !== prefijo) {
+      return `El rango autorizado es de la numeración ${leido.prefijo}, pero el establecimiento, punto de emisión y tipo configurados son ${prefijo}.`
+    }
+  }
+
+  if (desde.correlativo > hasta.correlativo) {
+    return "El inicio del rango autorizado no puede ser mayor que el final."
+  }
+
+  return null
+}
+
+/*
   Solo se considera configurado si están
   los tres datos que vuelven fiscal a la
   factura.
@@ -120,8 +232,23 @@ export function getFiscalStatus(fiscal, correlativo, hoy = new Date()) {
     }
   }
 
-  const desde = Number(fiscal.rangoDesde) || 0
-  const hasta = Number(fiscal.rangoHasta) || 0
+  /*
+    Se compara correlativo con correlativo. Lo mismo comprueba la base al
+    emitir (0065): esto es solo el aviso.
+  */
+  const problemaDelRango = validarRangoFiscal(fiscal)
+
+  if (problemaDelRango) {
+    return {
+      level: "bloqueo",
+      code: "rango-invalido",
+      restantes: null,
+      message: problemaDelRango,
+    }
+  }
+
+  const desde = interpretarNumeroDeRango(fiscal.rangoDesde)?.correlativo ?? 1
+  const hasta = interpretarNumeroDeRango(fiscal.rangoHasta).correlativo
   const actual = Number(correlativo) || 0
 
   if (actual < desde) {
@@ -129,7 +256,7 @@ export function getFiscalStatus(fiscal, correlativo, hoy = new Date()) {
       level: "bloqueo",
       code: "fuera-de-rango",
       restantes: hasta - actual,
-      message: `El correlativo ${actual} es anterior al rango autorizado, que inicia en ${desde}.`,
+      message: `La próxima factura, la ${formatDocumentNumber(actual, fiscal)}, es anterior al rango autorizado, que inicia en la ${formatDocumentNumber(desde, fiscal)}.`,
     }
   }
 
@@ -138,7 +265,7 @@ export function getFiscalStatus(fiscal, correlativo, hoy = new Date()) {
       level: "bloqueo",
       code: "agotado",
       restantes: 0,
-      message: `Se agotó el rango autorizado, que terminaba en ${hasta}.`,
+      message: `Se agotó el rango autorizado, que terminaba en la ${formatDocumentNumber(hasta, fiscal)}.`,
     }
   }
 

@@ -11,3 +11,16 @@
 */
 export const nombreDelDocumento = (venta) =>
   venta?.fiscal ? "Factura" : "Documento"
+
+/*
+  El aviso que aparece al emitir: «Factura …» o «Documento interno …». Misma
+  regla que el título: solo una venta fiscal es una factura.
+*/
+export const avisoDelDocumento = (venta) => (venta?.fiscal ? "Factura" : "Documento interno")
+
+// «Factura 000-001-01-00000777» o «Documento VTA-000009».
+export const tituloDeLaVenta = (venta) =>
+  venta ? `${nombreDelDocumento(venta)} ${venta.invoiceNumber || ""}`.trim() : "Documento"
+
+// «Factura-000-001-01-00000777.pdf» o «Documento-VTA-000009.pdf».
+export const archivoDeLaVenta = (venta) => `${nombreDelDocumento(venta)}-${venta?.invoiceNumber || "documento"}.pdf`

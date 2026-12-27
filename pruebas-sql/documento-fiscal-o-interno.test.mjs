@@ -100,7 +100,7 @@ async function escenario({ conCai = false } = {}) {
     await db.query(
       `update empresas
           set cai = 'CAI-PRUEBA', rango_desde = 1, rango_hasta = 5000,
-              fecha_limite_emision = '2027-12-31'
+              fecha_limite_emision = (now() at time zone 'America/Tegucigalpa')::date + 365
         where id = $1`,
       [empresa]
     )

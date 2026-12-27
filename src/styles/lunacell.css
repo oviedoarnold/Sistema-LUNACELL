@@ -219,6 +219,9 @@ td.num,th.num{text-align:right;font-family:var(--font-mono);}
 .inv-company-addr{font-size:11px;color:#C9CFD3;margin-top:2px;line-height:1.4;} 
 .inv-doc-type{text-align:right;} 
 .inv-doc-label{font-family:var(--font-display);font-size:22px;color:#fff;letter-spacing:1px;line-height:1;} 
+/* El documento interno dice lo que es, debajo del título. */
+.inv-doc-aviso{font-size:11px;color:#fff;margin-top:4px;letter-spacing:.2px;}
+
 .inv-doc-num{font-family:var(--font-mono);font-size:12px;color:var(--orange-light);margin-top:3px;} 
 .inv-stripe{height:4px;background:linear-gradient(90deg,var(--orange) 0%,var(--orange-dark) 100%);} 
 .inv-meta{display:grid;grid-template-columns:1fr 1fr;border-bottom:1px solid var(--line);} 
@@ -425,6 +428,30 @@ td.num,th.num{text-align:right;font-family:var(--font-mono);}
 
 .document-preview-body .vista-hoja .receipt.document-letter {
   max-width: none;
+}
+
+/* El ticket en la vista previa: la tira de papel blanco con un borde, a su tamaño real. */
+.document-preview-body .vista-hoja .tk {
+  padding-inline: 3mm;
+  width: calc(var(--tk-ancho) + 6mm);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.18);
+}
+
+/* Papel y ejemplar de la factura fiscal, encima del documento. */
+.document-preview-controles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  align-items: center;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--border, #ddd);
+}
+
+.document-preview-controles label {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  font-size: 0.9rem;
 }
 
 .modal-head .vista-hoja-ampliar {

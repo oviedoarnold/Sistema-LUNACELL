@@ -160,6 +160,13 @@ describe("POS con conexión", () => {
     await waitFor(() => expect(falso.datos.ventas).toHaveLength(1))
     expect(servidor.recibidas).toEqual([])
     expect(screen.queryByText(/comprobante provisional/i)).not.toBeInTheDocument()
+
+    // El aviso dice «Factura» solo si la base la emitió como fiscal; esta ubicación no lo es.
+    const venta = falso.datos.ventas[0]
+    expect(venta.es_fiscal).toBe(false)
+    await waitFor(() =>
+      expect(Swal.fire).toHaveBeenCalledWith(expect.objectContaining({ title: `Documento interno ${venta.numero_factura}` }))
+    )
   })
 
   it("después de vender en línea actualiza la copia, para que sin conexión no se venda lo ya vendido", async () => {

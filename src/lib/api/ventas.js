@@ -115,6 +115,23 @@ const aAnulacionDeApp = (dato) => {
   }
 }
 
+/*
+  Establecimiento, punto y tipo del número emitido (000-001-01-00000777). Con
+  ellos el rango guardado como solo correlativo se imprime con el prefijo de
+  la propia factura y no con el configurado hoy.
+*/
+function prefijoDelNumero(numero) {
+  const partes = /^(\d{3})-(\d{3})-(\d{2})-\d+$/.exec(String(numero || ""))
+
+  return partes ? { establecimiento: partes[1], puntoEmision: partes[2], tipoDocumento: partes[3] } : {}
+}
+
+/*
+  Si una fila de ventas es fiscal. Se mira la marca Y el CAI (ver isFiscal
+  más abajo). La usan también los avisos de Pedidos.
+*/
+export const esFilaFiscal = (fila) => Boolean(fila?.es_fiscal) || Boolean(String(fila?.cai_emision || "").trim())
+
 export function aVentaDeApp(fila, empresa) {
   const nombreCliente = fila.nombre_cliente || "Consumidor Final"
 
@@ -181,15 +198,17 @@ export function aVentaDeApp(fila, empresa) {
       INV-3.3— sella cai_emision sin escribir la marca. Mirar solo una de
       las dos dejaría fuera las facturas del otro.
     */
-    isFiscal:
-      Boolean(fila.es_fiscal) ||
-      Boolean(String(fila.cai_emision || "").trim()),
+    isFiscal: esFilaFiscal(fila),
 
-    fiscal:
-      Boolean(fila.es_fiscal) ||
-      Boolean(String(fila.cai_emision || "").trim())
+    fiscal: esFilaFiscal(fila)
         ? {
             cai: fila.cai_emision || "",
+            /*
+              El RTN del emisor no se copia en la venta: es el de la empresa,
+              también al reimprimir. Sin él la factura guardada salía sin RTN.
+            */
+            rtn: empresa?.fiscal?.rtn || "",
+            ...prefijoDelNumero(fila.numero_factura),
             rangoDesde: fila.rango_desde_emision ?? "",
             rangoHasta: fila.rango_hasta_emision ?? "",
             fechaLimiteEmision: fila.fecha_limite_emision_emision || "",
@@ -202,6 +221,9 @@ export function aVentaDeApp(fila, empresa) {
       name: empresa?.name || "",
       address: empresa?.address || "",
       phone: empresa?.phone || "",
+      // Razón social y correo (0066). Vacíos mientras la 0066 no esté instalada.
+      razonSocial: empresa?.razonSocial || "",
+      correo: empresa?.correo || "",
       currency: empresa?.currency || "L",
       taxRate: Number(fila.tasa_isv),
     },
@@ -296,6 +318,10 @@ const MOTIVOS_DE_VENTA = {
   LM005: "clave-reusada",
   LM007: "porcentaje-cambiado",
   LN001: "precio-negociado-invalido",
+  // Factura fuera del rango autorizado del CAI (0065). El mensaje dice qué pasó.
+  FS001: "fuera-de-rango-fiscal",
+  // Factura fiscal con el CAI vencido (0065).
+  FS002: "cai-vencido",
   42501: "sin-permiso",
   // Devoluciones y reembolsos (0052). Los mensajes de la base ya dicen qué corregir.
   DV001: "datos-invalidos",

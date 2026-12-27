@@ -470,7 +470,7 @@ describe("Camión 01 factura el pedido", () => {
     const e = await escenario()
 
     await db.query(
-      `update empresas set cai = 'CAI-PRUEBA', rango_desde = 1, rango_hasta = 100, fecha_limite_emision = '2027-12-31',
+      `update empresas set cai = 'CAI-PRUEBA', rango_desde = 1, rango_hasta = 100, fecha_limite_emision = (now() at time zone 'America/Tegucigalpa')::date + 365,
          establecimiento = '000', punto_emision = '001', tipo_documento = '01' where id = $1`,
       [e.empresa]
     )
@@ -483,6 +483,28 @@ describe("Camión 01 factura el pedido", () => {
     expect(r).toMatchObject({ es_fiscal: true, numero_factura: "000-001-01-00000001" })
     expect(v).toMatchObject({ es_fiscal: true, cai_emision: "CAI-PRUEBA", ubicacion_id: e.tienda })
     expect(num(v.isv)).toBe(30)
+  })
+
+  // 0065: con el CAI vencido no se factura; no se convierte en documento interno.
+  it("en un destino fiscal con el CAI vencido rechaza con FS002 y el pedido sigue pendiente", async () => {
+    const e = await escenario()
+
+    await db.query(
+      `update empresas set cai = 'CAI-PRUEBA', rango_desde = 1, rango_hasta = 100,
+         fecha_limite_emision = (now() at time zone 'America/Tegucigalpa')::date - 1,
+         establecimiento = '000', punto_emision = '001', tipo_documento = '01' where id = $1`,
+      [e.empresa]
+    )
+    await db.query("update ubicaciones set emite_fiscal = true where id = $1", [e.tienda])
+
+    const pedido = await pedidoSimple(e, e.enBodega, { destino: e.tienda })
+    const contador = async () => num((await db.query("select proximo_correlativo_factura from empresas where id = $1", [e.empresa])).rows[0].proximo_correlativo_factura)
+    const antes = await contador()
+
+    expect((await falla(facturar(e.enTienda, pedido.pedido_id))).code).toBe("FS002")
+    expect(await contador()).toBe(antes)
+    expect(await contar(db, "ventas", "empresa_id = $1", [e.empresa])).toBe(0)
+    expect((await elPedido(pedido.pedido_id)).estado).toBe("pendiente")
   })
 
   it("solo factura la ubicación destino (o el administrador)", async () => {

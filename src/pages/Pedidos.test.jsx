@@ -110,7 +110,7 @@ async function renderPedidos({ rpcs = {}, rol = "vendedor", permisos = ["pos"], 
     facturar_pedido: (a) => {
       llamadas.facturar.push(a)
 
-      return rpcs.facturar ? rpcs.facturar(a) : { data: { ...fila({ estado: "facturado", numero_factura: "VTA-000042", venta_id: "v-42" }), ya_facturado: false }, error: null }
+      return rpcs.facturar ? rpcs.facturar(a) : { data: { ...fila({ estado: "facturado", numero_factura: "VTA-000042", venta_id: "v-42" }), ya_facturado: false, es_fiscal: false }, error: null }
     },
     rechazar_pedido: (a) => {
       llamadas.rechazar.push(a)
@@ -283,7 +283,26 @@ describe("Pedidos: la bandeja", () => {
     fireEvent.click(within(ventana).getByRole("button", { name: "Facturar" }))
 
     await waitFor(() => expect(llamadas.facturar).toEqual([{ p_pedido: "ped-1" }]))
-    await waitFor(() => expect(Swal.fire).toHaveBeenCalledWith(expect.objectContaining({ title: "Factura VTA-000042" })))
+    // La base dice que no es fiscal: el aviso no la llama factura.
+    await waitFor(() => expect(Swal.fire).toHaveBeenCalledWith(expect.objectContaining({ title: "Documento interno VTA-000042" })))
+  })
+
+  it("si la base la emite como fiscal, el aviso dice «Factura»", async () => {
+    await renderPedidos({
+      rpcs: {
+        facturar: () => ({
+          data: { ...fila({ estado: "facturado", numero_factura: "000-001-01-00000777", venta_id: "v-777" }), ya_facturado: false, es_fiscal: true },
+          error: null,
+        }),
+      },
+    })
+
+    fireEvent.click(await screen.findByRole("button", { name: "Abrir el pedido PED-000001 de Ferremax" }))
+    const ventana = await screen.findByRole("dialog", { name: "Pedido PED-000001" })
+    Swal.fire.mockResolvedValueOnce({ isConfirmed: true })
+    fireEvent.click(within(ventana).getByRole("button", { name: "Facturar" }))
+
+    await waitFor(() => expect(Swal.fire).toHaveBeenCalledWith(expect.objectContaining({ title: "Factura 000-001-01-00000777" })))
   })
 
   it("si otro dispositivo ya lo facturó, lo dice y no emite otra", async () => {
@@ -533,7 +552,8 @@ describe("Pedidos: resolver un rechazo (etapa C1)", () => {
         { p_pedido: "ped-1", p_decision: "facturar_en_origen", p_destino: null, p_nota: "", p_clave_idempotencia: expect.any(String) },
       ])
     )
-    await waitFor(() => expect(Swal.fire).toHaveBeenCalledWith(expect.objectContaining({ title: "Factura VTA-000043" })))
+    // resolver_pedido no dice si es fiscal y la venta no está entre las leídas: el aviso no lo afirma.
+    await waitFor(() => expect(Swal.fire).toHaveBeenCalledWith(expect.objectContaining({ title: "Documento VTA-000043" })))
   })
 
   it("sin «Facturar» solo puede enviarlo a otra ubicación; sin destinos posibles, tampoco eso", async () => {

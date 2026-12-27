@@ -31,8 +31,10 @@ import {
 import {
   FISCAL_VACIO,
   getFiscalStatus,
+  textoDelRango,
+  validarRangoFiscal,
 } from "../utils/fiscal"
-import { CAMPO_DE_CANTIDAD, CAMPO_DE_IMPORTE } from "../utils/camposNumericos"
+import { CAMPO_DE_IMPORTE } from "../utils/camposNumericos"
 
 const EMPTY_USER_FORM = {
   id: null,
@@ -128,11 +130,17 @@ function buildCompanyForm(company) {
     name: company?.name || "",
     address: company?.address || "",
     phone: company?.phone || "",
+    razonSocial: company?.razonSocial || "",
+    correo: company?.correo || "",
     currency: company?.currency || "L",
     taxRate: company?.taxRate ?? 15,
 
     ...FISCAL_VACIO,
     ...(company?.fiscal || {}),
+
+    // Con sus 16 dígitos: la base guarda el rango sin los ceros de la izquierda.
+    rangoDesde: textoDelRango(company?.fiscal?.rangoDesde),
+    rangoHasta: textoDelRango(company?.fiscal?.rangoHasta),
   }
 }
 
@@ -275,6 +283,19 @@ function Settings() {
       return
     }
 
+    const problemaDelRango = validarRangoFiscal(companyForm)
+
+    if (problemaDelRango) {
+      Swal.fire({
+        icon: "warning",
+        title:
+          "Rango autorizado inválido",
+        text: problemaDelRango,
+      })
+
+      return
+    }
+
     setGuardandoEmpresa(true)
 
     try {
@@ -284,6 +305,10 @@ function Settings() {
         phone,
         currency,
         taxRate,
+        // Solo con la 0066 instalada: sin esas columnas no se envían.
+        tieneDatosDeContacto: Boolean(company?.tieneDatosDeContacto),
+        razonSocial: companyForm.razonSocial,
+        correo: companyForm.correo,
 
         fiscal: {
           rtn: companyForm.rtn.trim(),
@@ -934,6 +959,35 @@ function Settings() {
                 />
               </div>
 
+              {/* Razón social y correo para la factura: solo existen con la 0066 instalada. */}
+              {company?.tieneDatosDeContacto && (
+                <>
+                  <div className="field">
+                    <label htmlFor="settings-razon-social">Razón social</label>
+                    <input
+                      id="settings-razon-social"
+                      type="text"
+                      name="razonSocial"
+                      maxLength={200}
+                      value={companyForm.razonSocial}
+                      onChange={handleCompanyChange}
+                    />
+                  </div>
+
+                  <div className="field">
+                    <label htmlFor="settings-correo">Correo de la factura</label>
+                    <input
+                      id="settings-correo"
+                      type="email"
+                      name="correo"
+                      maxLength={120}
+                      value={companyForm.correo}
+                      onChange={handleCompanyChange}
+                    />
+                  </div>
+                </>
+              )}
+
               <div className="field">
                 <label htmlFor="settings-simbolo-de-moneda">
                   Símbolo de moneda
@@ -1085,10 +1139,11 @@ function Settings() {
                   </label>
 
                   <input id="settings-rango-autorizado-desde"
-                    type="number" {...CAMPO_DE_CANTIDAD}
+                    type="text"
+                    inputMode="numeric"
                     name="rangoDesde"
-                    min="1"
-                    placeholder="1"
+                    maxLength="19"
+                    placeholder="0000010100000001"
                     value={
                       companyForm.rangoDesde
                     }
@@ -1104,10 +1159,11 @@ function Settings() {
                   </label>
 
                   <input id="settings-rango-autorizado-hasta"
-                    type="number" {...CAMPO_DE_CANTIDAD}
+                    type="text"
+                    inputMode="numeric"
                     name="rangoHasta"
-                    min="1"
-                    placeholder="5000"
+                    maxLength="19"
+                    placeholder="0000010100001500"
                     value={
                       companyForm.rangoHasta
                     }

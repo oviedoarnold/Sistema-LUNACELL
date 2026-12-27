@@ -240,6 +240,8 @@ describe("los rechazos del RPC", () => {
     ["LV006", "producto-invalido"],
     ["LV007", "existencia-insuficiente"],
     ["LV008", "ubicacion-no-vende"],
+    ["FS001", "fuera-de-rango-fiscal"],
+    ["FS002", "cai-vencido"],
     ["42501", "sin-permiso"],
   ])("%s se entrega como ErrorDeVenta con motivo %s", async (code, motivo) => {
     montar({

@@ -100,6 +100,9 @@ function SalesProvider({ children }) {
     const [lista] = await Promise.all([traerVentas(), refrescarSaldosIniciales()])
 
     setFilas(lista)
+
+    // Las filas leídas: quien acaba de emitir una venta puede consultarla sin esperar al siguiente render.
+    return lista
   }, [refrescarSaldosIniciales])
 
   /*

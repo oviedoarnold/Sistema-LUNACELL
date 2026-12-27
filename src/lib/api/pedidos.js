@@ -41,6 +41,10 @@ const MOTIVOS = {
   PC007: "vencimiento-invalido",
   PC008: "consolidado-cambio",
   PC009: "actualizar-aplicacion",
+  // Factura fuera del rango autorizado del CAI (0065).
+  FS001: "fuera-de-rango-fiscal",
+  // Factura fiscal con el CAI vencido (0065).
+  FS002: "cai-vencido",
   42501: "sin-permiso",
 }
 
@@ -546,7 +550,12 @@ export async function facturarConsolidado(consolidadoId, fechaVencimiento = null
     "facturar el pedido consolidado"
   )
 
-  return { ...aDetalleDeConsolidadoDeApp(data), yaFacturado: Boolean(data.ya_facturado) }
+  // es_fiscal solo viene cuando se emite ahora; en una repetición queda en null.
+  return {
+    ...aDetalleDeConsolidadoDeApp(data),
+    yaFacturado: Boolean(data.ya_facturado),
+    esFiscal: typeof data.es_fiscal === "boolean" ? data.es_fiscal : null,
+  }
 }
 
 export async function cancelarConsolidado(consolidadoId, motivo, clave) {

@@ -12,7 +12,9 @@ import { useVentanaModal } from "../../hooks/useVentanaModal"
 import { useEscalaDeLaHoja } from "../../hooks/useEscalaDeLaHoja"
 
 import {
+  descargarTicketPDF,
   downloadDocumentPDF,
+  imprimirTicket,
   printDocumentOnePage,
 } from "../../utils/documentUtils"
 
@@ -27,6 +29,10 @@ function DocumentPreviewModal({
   confirmLabel = "Confirmar",
   confirmDisabled = false,
   canExport = true,
+  // La factura fiscal en papel de ticket: se imprime como HTML del ancho del papel.
+  ticket = false,
+  // Encima del documento: el selector de papel y de ejemplar de la factura fiscal.
+  controles = null,
 }) {
   const documentRef =
     useRef(null)
@@ -118,7 +124,7 @@ function DocumentPreviewModal({
       try {
         setGeneratingPdf(true)
 
-        await downloadDocumentPDF(
+        await (ticket ? descargarTicketPDF : downloadDocumentPDF)(
           documentRef.current,
           fileName
         )
@@ -154,7 +160,7 @@ function DocumentPreviewModal({
       try {
         setPrinting(true)
 
-        await printDocumentOnePage(
+        await (ticket ? imprimirTicket : printDocumentOnePage)(
           documentRef.current,
           printTitle || title
         )
@@ -233,6 +239,8 @@ function DocumentPreviewModal({
           </button>
 
         </div>
+
+        {controles && <div className="document-preview-controles">{controles}</div>}
 
         <div className="modal-body document-preview-body">
 

@@ -431,3 +431,131 @@ export async function printDocumentOnePage(
     throw error
   }
 }
+
+/*
+  EL TICKET (factura fiscal en impresora térmica)
+
+  No se imprime una imagen: la ventana de impresión recibe el HTML del
+  ticket, con sus estilos dentro (ESTILOS_DEL_TICKET) y sus imágenes como
+  datos, así que el texto sale nítido y funciona sin conexión. La página
+  mide lo que el papel (80 o 58 mm) de ancho y lo que el ticket de alto: un
+  ticket largo es una tira larga, nunca una hoja con la letra reducida.
+*/
+const MM_POR_PIXEL = 25.4 / 96
+// Un poco de papel en blanco al final para que el corte no se coma la última línea.
+export const MARGEN_FINAL_MM = 6
+
+const escaparHtml = (texto) =>
+  String(texto).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c])
+
+export const altoDeLaPagina = (altoEnPixeles) => Math.ceil(altoEnPixeles * MM_POR_PIXEL + MARGEN_FINAL_MM)
+
+export const reglaDePagina = (anchoDelPapel, altoMm) => `@page { size: ${anchoDelPapel}mm ${altoMm}mm; margin: 0; }`
+
+export function htmlDelTicket({ cuerpo, titulo = "Factura", anchoDelPapel = 80 }) {
+  return `<!DOCTYPE html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <title>${escaparHtml(titulo)}</title>
+    <style>
+      html, body { margin: 0; padding: 0; background: #fff; }
+      body { width: ${anchoDelPapel}mm; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    </style>
+    <style id="pagina-del-ticket">${reglaDePagina(anchoDelPapel, 297)}</style>
+  </head>
+  <body>${cuerpo}</body>
+</html>`
+}
+
+const ticketDentroDe = (elemento) => elemento?.querySelector?.(".tk") || elemento
+
+const anchoDelPapelDe = (ticket) => Number(ticket?.dataset?.anchoDePapel) || 80
+
+function esperarImagenes(documento) {
+  const pendientes = Array.from(documento.images || [])
+    .filter((imagen) => !imagen.complete)
+    .map((imagen) => new Promise((listo) => {
+      imagen.onload = listo
+      imagen.onerror = listo
+    }))
+
+  return Promise.all(pendientes)
+}
+
+export async function imprimirTicket(element, title = "Factura") {
+  const ticket = ticketDentroDe(element)
+
+  if (!ticket) {
+    throw new Error("No se encontró el documento para imprimir.")
+  }
+
+  const printWindow = window.open("", "_blank", "width=420,height=850")
+
+  if (!printWindow) {
+    throw new Error("El navegador bloqueó la ventana de impresión. Permite ventanas emergentes para este sitio.")
+  }
+
+  try {
+    const copia = ticket.cloneNode(true)
+    await Promise.all(incrustarImagenesPropias(copia, globalThis.document))
+
+    const anchoDelPapel = anchoDelPapelDe(ticket)
+
+    printWindow.document.open()
+    printWindow.document.write(htmlDelTicket({ cuerpo: copia.outerHTML, titulo: title, anchoDelPapel }))
+    printWindow.document.close()
+
+    await esperarImagenes(printWindow.document)
+
+    // Con todo dibujado se mide el ticket y la página toma su alto.
+    const impreso = printWindow.document.querySelector(".tk")
+    const alto = altoDeLaPagina(impreso?.getBoundingClientRect().height || 0)
+    const regla = printWindow.document.getElementById("pagina-del-ticket")
+    if (regla) regla.textContent = reglaDePagina(anchoDelPapel, alto)
+
+    window.setTimeout(() => {
+      printWindow.focus()
+      printWindow.print()
+    }, 250)
+  } catch (error) {
+    printWindow.close()
+    throw error
+  }
+}
+
+/*
+  El PDF del ticket: una sola página del ancho del papel y del alto del
+  ticket. El contenido va a su tamaño real (72 o 48 mm), centrado, así que
+  la letra mide lo mismo que en la impresora.
+*/
+export async function descargarTicketPDF(element, fileName = "factura.pdf") {
+  const ticket = ticketDentroDe(element)
+
+  if (!ticket) {
+    throw new Error("No se encontró el documento para generar el PDF.")
+  }
+
+  const anchoDelPapel = anchoDelPapelDe(ticket)
+  const anchoDelTicket = ticket.offsetWidth * MM_POR_PIXEL
+
+  const canvas = await html2canvas(ticket, {
+    scale: 3,
+    useCORS: true,
+    backgroundColor: "#ffffff",
+    scrollX: 0,
+    scrollY: 0,
+    logging: false,
+    onclone: prepararCopiaParaCaptura,
+  })
+
+  const altoDelTicket = (canvas.height / canvas.width) * anchoDelTicket
+  const pdf = new jsPDF({
+    orientation: "portrait",
+    unit: "mm",
+    format: [anchoDelPapel, Math.ceil(altoDelTicket + MARGEN_FINAL_MM)],
+  })
+
+  pdf.addImage(canvas.toDataURL("image/png", 1.0), "PNG", (anchoDelPapel - anchoDelTicket) / 2, 0, anchoDelTicket, altoDelTicket)
+  pdf.save(fileName.toLowerCase().endsWith(".pdf") ? fileName : `${fileName}.pdf`)
+}

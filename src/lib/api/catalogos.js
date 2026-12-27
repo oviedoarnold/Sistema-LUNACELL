@@ -418,6 +418,14 @@ export const aEmpresaDeApp = (fila) => ({
   name: fila.nombre,
   address: fila.direccion || "",
   phone: fila.telefono || "",
+  /*
+    Razón social y correo para la factura (0066). Sin la 0066 la fila no trae
+    esas columnas: tieneDatosDeContacto queda en falso, Configuración no los
+    pide y al guardar no se envían, así la pantalla sigue funcionando.
+  */
+  tieneDatosDeContacto: "razon_social" in fila && "correo" in fila,
+  razonSocial: fila.razon_social || "",
+  correo: fila.correo || "",
   currency: fila.moneda || "L",
   taxRate: Number(fila.tasa_isv) || 0,
   // El porcentaje adicional de tarjeta y enlace (0044). Lo cambia solo configurarCargosPorMedio().
@@ -451,6 +459,12 @@ export async function traerEmpresa() {
   return data ? aEmpresaDeApp(data) : null
 }
 
+/*
+  El rango viaja como texto de dígitos y la base lo convierte a bigint. Con
+  Number() un número completo de 16 dígitos puede perder precisión.
+*/
+const digitosDelRango = (valor) => String(valor ?? "").replace(/\D/g, "") || null
+
 export async function actualizarEmpresa(id, empresa) {
   const fiscal = empresa.fiscal || {}
 
@@ -469,9 +483,12 @@ export async function actualizarEmpresa(id, empresa) {
       establecimiento: fiscal.establecimiento || "000",
       punto_emision: fiscal.puntoEmision || "001",
       tipo_documento: fiscal.tipoDocumento || "01",
-      rango_desde: fiscal.rangoDesde === "" ? null : Number(fiscal.rangoDesde),
-      rango_hasta: fiscal.rangoHasta === "" ? null : Number(fiscal.rangoHasta),
+      rango_desde: digitosDelRango(fiscal.rangoDesde),
+      rango_hasta: digitosDelRango(fiscal.rangoHasta),
       fecha_limite_emision: fiscal.fechaLimiteEmision || null,
+      ...(empresa.tieneDatosDeContacto
+        ? { razon_social: String(empresa.razonSocial || "").trim(), correo: String(empresa.correo || "").trim() }
+        : {}),
     })
     .eq("id", id)
     .select("id")

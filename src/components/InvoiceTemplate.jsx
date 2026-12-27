@@ -1,26 +1,18 @@
+import { useContext } from "react"
+
 import {
   getSalePaid,
   getSaleBalance,
 } from "../utils/salesUtils"
 
-import { formatDocumentNumber } from "../utils/fiscal"
+import { formatRangeNumber } from "../utils/fiscal"
 
-import { formatMoney } from "../utils/format"
+import { fechaDeTexto, formatMoney } from "../utils/format"
 import RegaliasDelDocumento from "./documents/RegaliasDelDocumento"
 import LogoLunacell from "./LogoLunacell"
-import { etiquetaDelCargo, tasaValida, textoDePorcentaje, textoDeTasas } from "../utils/mediosDePago"
-
-/*
-  El porcentaje con el que se cobró, nunca el vigente: una venta reimpresa
-  conserva el suyo. La vista previa trae sus cobros; una venta guardada, la tasa
-  que guardó la base (vacía si tarjeta y enlace llevaron distintas, o si es
-  anterior a la 0044, y entonces la etiqueta va sin porcentaje).
-*/
-const tasasDelDocumento = (sale) => {
-  if (sale.cobros) return textoDeTasas(sale.cobros)
-
-  return tasaValida(sale.tasaCargo) ? textoDePorcentaje(sale.tasaCargo) : ""
-}
+import { etiquetaDelCargo } from "../utils/mediosDePago"
+import { tasasDelDocumento } from "./documents/datosDelDocumento"
+import { LocationsContext } from "../context/contexts"
 
 /*
   Sin datos de la empresa el encabezado sale vacío, y así debe ser: el
@@ -40,10 +32,25 @@ const DEFAULT_COMPANY = {
 }
 
 
+/*
+  vistaPrevia: la venta todavía no se guardó y no se sabe si será factura o
+  documento interno (lo decide la base). Lleva el encabezado de la empresa y
+  se llama «VISTA PREVIA», sin afirmar ninguna de las dos cosas.
+*/
 function InvoiceTemplate({
   sale,
+  vistaPrevia = false,
 }) {
+  const ubicaciones = useContext(LocationsContext)
+
   if (!sale) return null
+
+  /*
+    El documento interno no lleva la dirección ni el teléfono de la empresa,
+    que lo hacían pasar por una factura: lleva la ubicación que lo emitió.
+  */
+  const interno = !sale.fiscal && !vistaPrevia
+  const ubicacion = interno ? ubicaciones?.obtenerUbicacionPorId?.(sale.locationId)?.name || "" : ""
 
   const company = {
     ...DEFAULT_COMPANY,
@@ -96,14 +103,32 @@ function InvoiceTemplate({
               {company.name}
             </div>
 
-            <div className="inv-company-addr">
-              {company.address}
+            {interno ? (
+              ubicacion && <div className="inv-company-addr">{ubicacion}</div>
+            ) : (
+              <div className="inv-company-addr">
+                {sale.fiscal && company.razonSocial && (
+                  <>
+                    <b>{company.razonSocial}</b>
+                    <br />
+                  </>
+                )}
 
-              <br />
+                {company.address}
 
-              Tel:{" "}
-              {company.phone}
-            </div>
+                <br />
+
+                Tel:{" "}
+                {company.phone}
+
+                {sale.fiscal && company.correo && (
+                  <>
+                    <br />
+                    {company.correo}
+                  </>
+                )}
+              </div>
+            )}
           </div>
         </div>
 
@@ -115,8 +140,11 @@ function InvoiceTemplate({
             evitar.
           */}
           <div className="inv-doc-label">
-            {sale.fiscal ? "FACTURA" : "DOCUMENTO INTERNO"}
+            {vistaPrevia && "VISTA PREVIA"}
+            {!vistaPrevia && (sale.fiscal ? "FACTURA" : "DOCUMENTO INTERNO")}
           </div>
+
+          {interno && <div className="inv-doc-aviso">Solo para control. No es una factura</div>}
 
           <div className="inv-doc-num">
             {sale.invoiceNumber ||
@@ -138,7 +166,7 @@ function InvoiceTemplate({
 
           {sale.anulacion && (
             <span>
-              Anulado el {sale.anulacion.fecha} · Motivo: {sale.anulacion.motivo}
+              Anulado el {fechaDeTexto(sale.anulacion.fecha)} · Motivo: {sale.anulacion.motivo}
             </span>
           )}
         </div>
@@ -156,7 +184,7 @@ function InvoiceTemplate({
             <span>Fecha</span>
 
             <b>
-              {sale.date ||
+              {fechaDeTexto(sale.date) ||
                 new Date().toLocaleDateString(
                   "es-HN"
                 )}
@@ -183,7 +211,7 @@ function InvoiceTemplate({
               </span>
 
               <b>
-                {sale.dueDate}
+                {fechaDeTexto(sale.dueDate)}
               </b>
             </div>
           )}
@@ -447,13 +475,13 @@ function InvoiceTemplate({
               Rango autorizado
             </span>
             <b>
-              {formatDocumentNumber(
+              {formatRangeNumber(
                 sale.fiscal
                   .rangoDesde,
                 sale.fiscal
               )}
               {" al "}
-              {formatDocumentNumber(
+              {formatRangeNumber(
                 sale.fiscal
                   .rangoHasta,
                 sale.fiscal
@@ -466,10 +494,7 @@ function InvoiceTemplate({
               Fecha límite de emisión
             </span>
             <b>
-              {
-                sale.fiscal
-                  .fechaLimiteEmision
-              }
+              {fechaDeTexto(sale.fiscal.fechaLimiteEmision)}
             </b>
           </div>
         </div>
@@ -482,9 +507,7 @@ function InvoiceTemplate({
             compra!
           </b>
 
-          Conserve esta factura
-          como comprobante de
-          pago.
+          {sale.fiscal && "Conserve esta factura como comprobante de pago."}
         </div>
 
         <span className="inv-footer-badge">
