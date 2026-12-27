@@ -34,6 +34,7 @@ const MOTIVOS = {
   LM002: "medios-no-suman",
   LM005: "clave-reusada",
   LM007: "porcentaje-cambiado",
+  LM008: "reglas-distintas",
   LS010: "version-anterior",
 }
 

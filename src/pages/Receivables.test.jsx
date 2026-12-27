@@ -6,6 +6,7 @@ import { AuthProvider } from "../context/AuthContext"
 import ProductProvider from "../context/ProductContext"
 import SalesProvider from "../context/SalesContext"
 import ClientsProvider from "../context/ClientsContext"
+import LocationsProvider from "../context/LocationsContext"
 import { EMPRESA_PRUEBA, renderizarPantalla } from "../test/pantallas"
 import Receivables from "./Receivables"
 
@@ -681,5 +682,101 @@ describe("la clave de idempotencia", () => {
     await waitFor(() => expect(Swal.fire).toHaveBeenCalled())
 
     expect(Swal.fire.mock.calls[0][0].title).toMatch(/ya estaba registrado/i)
+  })
+})
+
+/*
+  0067: el abono con tarjeta o enlace sigue la regla de la ubicación de quien
+  cobra; si no tiene una, la de lo que cubre, y si cubre ubicaciones con reglas
+  distintas hay que registrarlo por separado.
+*/
+describe("porcentaje adicional por ubicación del abono (0067)", () => {
+  const TIENDA = { id: "tienda", name: "Tienda Centro", type: "tienda", chargesFee: false }
+  const CAMION = { id: "camion", name: "Camión 01", type: "camion", chargesFee: true }
+
+  const DE_LA_TIENDA = [aCredito({ id: "v1", invoiceNumber: "FAC-00001", total: 1000, locationId: "tienda" })]
+  const DE_LAS_DOS = [
+    ...DE_LA_TIENDA,
+    aCredito({ id: "v2", invoiceNumber: "FAC-00002", correlativo: 2, total: 500, locationId: "camion" }),
+  ]
+
+  const renderConUbicaciones = (ventas, ubicacionOperativa) =>
+    renderizarPantalla(
+      <AuthProvider>
+        <ProductProvider>
+          <ClientsProvider>
+            <LocationsProvider>
+              <SalesProvider>
+                <Receivables />
+              </SalesProvider>
+            </LocationsProvider>
+          </ClientsProvider>
+        </ProductProvider>
+      </AuthProvider>,
+      { ventas, clientes: [CLIENTE], ubicaciones: [TIENDA, CAMION], ubicacionOperativa, esperar: ["ventas", "clientes", "ubicaciones"] }
+    )
+
+  const tarjeta = () => fireEvent.click(screen.getByRole("radio", { name: "Tarjeta" }))
+  const botonConfirmar = () => screen.getByRole("button", { name: /confirmar abono/i })
+
+  it("cobrado en una tienda que no cobra: sin cargo y sin línea de cargo", async () => {
+    await renderConUbicaciones(DE_LA_TIENDA, "tienda")
+    const rpc = responderRpc(pagoDelServidor())
+
+    abrirCobro()
+    escribirMonto(400)
+    tarjeta()
+
+    await waitFor(() => expect(screen.queryByText(/cargo por medio de pago/i)).not.toBeInTheDocument())
+    fireEvent.click(botonConfirmar())
+
+    await waitFor(() => expect(rpc).toHaveBeenCalled())
+    expect(rpc.mock.calls[0][1].p_cobros).toEqual([{ medio: "tarjeta", monto: 400, referencia: "", tasa: 0, cargo: 0 }])
+  })
+
+  it("cobrado en un camión: 1.7 %, aunque la factura sea de la tienda", async () => {
+    await renderConUbicaciones(DE_LA_TIENDA, "camion")
+    const rpc = responderRpc(pagoDelServidor())
+
+    abrirCobro()
+    escribirMonto(400)
+    tarjeta()
+
+    expect(await screen.findByText("Cargo por medio de pago (1.7 %)")).toBeInTheDocument()
+    fireEvent.click(botonConfirmar())
+
+    await waitFor(() => expect(rpc).toHaveBeenCalled())
+    expect(rpc.mock.calls[0][1].p_cobros).toEqual([{ medio: "tarjeta", monto: 400, referencia: "", tasa: 1.7, cargo: 6.8 }])
+  })
+
+  it("sin ubicación de quien cobra, sigue la de la factura", async () => {
+    await renderConUbicaciones(DE_LA_TIENDA, null)
+    const rpc = responderRpc(pagoDelServidor())
+
+    abrirCobro()
+    escribirMonto(400)
+    tarjeta()
+
+    await waitFor(() => expect(screen.queryByText(/cargo por medio de pago/i)).not.toBeInTheDocument())
+    fireEvent.click(botonConfirmar())
+
+    await waitFor(() => expect(rpc).toHaveBeenCalled())
+    expect(rpc.mock.calls[0][1].p_cobros[0]).toMatchObject({ tasa: 0, cargo: 0 })
+  })
+
+  it("sin ubicación de quien cobra y con reglas mezcladas: pide registrarlo por separado, pero acepta efectivo", async () => {
+    await renderConUbicaciones(DE_LAS_DOS, null)
+
+    abrirCobro()
+    escribirMonto(1500)
+    tarjeta()
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(/regístralo por separado/i)
+    expect(botonConfirmar()).toBeDisabled()
+
+    fireEvent.click(screen.getByRole("radio", { name: "Efectivo" }))
+
+    expect(screen.queryByText(/regístralo por separado/i)).not.toBeInTheDocument()
+    expect(botonConfirmar()).toBeEnabled()
   })
 })

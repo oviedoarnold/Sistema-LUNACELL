@@ -354,4 +354,19 @@ describe("TicketDeFactura: cada caso en 80 y en 58 mm", () => {
       if (venta.status === "anulada") expect(raiz.textContent).toContain("Anulado el 26/12/2026")
     })
   }
+
+  // 0067: donde no se cobra el porcentaje adicional, la tarjeta y el enlace llegan con tasa 0 y cargo 0.
+  for (const ancho of [80, 58]) {
+    it.each([
+      ["tarjeta", "Tarjeta"],
+      ["enlace", "Enlace de pago"],
+    ])(`${ancho} mm: %s cobrada donde no se cobra el porcentaje adicional, sin línea de cargo ni 0.00`, (medio, etiqueta) => {
+      const venta = { ...facturaDePrueba({ ...base, cargo: 0, tasaCargo: 0 }), cobros: [{ medio, monto: 1150, tasa: 0, cargo: 0 }] }
+      const raiz = ticket(venta, { ancho })
+
+      expect(raiz.textContent).not.toMatch(/cargo por medio de pago/i)
+      expect(valorDe(raiz, etiqueta)).toBe("1,150.00")
+      expect(valorDe(raiz, "TOTAL L")).toBe("1,150.00")
+    })
+  }
 })

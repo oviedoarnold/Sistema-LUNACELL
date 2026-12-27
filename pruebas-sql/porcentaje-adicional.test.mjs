@@ -491,7 +491,9 @@ describe("seguridad", () => {
 
     expect(rows.filter((f) => f.app).map((f) => f.proname)).toEqual(["configurar_cargos_por_medio"])
     expect(rows.filter((f) => f.anonimo)).toEqual([])
-    expect(rows).toHaveLength(9)
+    // 9 funciones; la 0067 suma las versiones de 4 argumentos de cargo_de_cobros_distinto y cobros_con_tasa.
+    expect(rows).toHaveLength(11)
+    expect(rows.filter((f) => ["cargo_de_cobros_distinto", "cobros_con_tasa"].includes(f.proname))).toHaveLength(4)
   })
 
   it("ya no existe el cálculo con el 7 % escrito", async () => {

@@ -6,6 +6,7 @@ import { useAuth } from "../../hooks/useAuth"
 import { traerCambiosDeCargo } from "../../lib/api/catalogos"
 import { etiquetaDelMedio, leerPorcentaje, textoDePorcentaje } from "../../utils/mediosDePago"
 import { fechaYHoraEnHonduras } from "../../utils/reporteDiario"
+import CargoPorUbicacion from "./CargoPorUbicacion"
 
 /*
   El porcentaje adicional de tarjeta y enlace de pago, uno por medio.
@@ -159,6 +160,8 @@ function PorcentajeAdicional() {
             </div>
           )}
         </form>
+
+        <CargoPorUbicacion cargos={company?.cargos} />
 
         {isAdmin && cambios.length > 0 && (
           <div className="config-subseccion">

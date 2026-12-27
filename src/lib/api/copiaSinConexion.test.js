@@ -77,6 +77,18 @@ describe("descargar la copia local", () => {
     expect(copia.empresa.cargos).toEqual({ tarjeta: null, enlace: null })
   })
 
+  it.each([
+    [false, false],
+    [true, true],
+    [undefined, true],
+  ])("guarda si la ubicación cobra el porcentaje adicional al tomar la copia (marca %s → %s)", async (marca, cobra) => {
+    montar({ ubicaciones: [{ ...CAMION, ...(marca === undefined ? {} : { chargesFee: marca }) }, BODEGA] })
+
+    const copia = await descargarCopia({ perfil: PERFIL, ahora })
+
+    expect(copia.ubicacion.cobraCargo).toBe(cobra)
+  })
+
   it("trae los precios especiales por cliente, sin costos", async () => {
     montar({
       tablasExtra: {

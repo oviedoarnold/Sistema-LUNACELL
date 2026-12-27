@@ -7,6 +7,7 @@ import { AuthProvider } from "../context/AuthContext"
 import ProductProvider from "../context/ProductContext"
 import ClientsProvider from "../context/ClientsContext"
 import SalesProvider from "../context/SalesContext"
+import LocationsProvider from "../context/LocationsContext"
 import { renderizarPantalla, EMPRESA_PRUEBA } from "../test/pantallas"
 import {
   CAMPOS_DEL_CLIENTE,
@@ -72,11 +73,13 @@ function renderPOS({
     <AuthProvider>
       <ProductProvider>
         <ClientsProvider>
-          <SalesProvider>
-            <MemoryRouter initialEntries={entrada}>
-              <POS />
-            </MemoryRouter>
-          </SalesProvider>
+          <LocationsProvider>
+            <SalesProvider>
+              <MemoryRouter initialEntries={entrada}>
+                <POS />
+              </MemoryRouter>
+            </SalesProvider>
+          </LocationsProvider>
         </ClientsProvider>
       </ProductProvider>
     </AuthProvider>,
@@ -1710,6 +1713,112 @@ describe("POS: venta registrada por el servidor", () => {
 
     expect(avisoDeError()[0].text).toMatch(/no hay suficiente «martillo de uña» en lunacell bodega/i)
     expect(falso.datos.ventas).toHaveLength(0)
+  })
+
+  describe("porcentaje adicional por ubicación (0067)", () => {
+    const TIENDA_SIN_CARGO = { ...BODEGA, chargesFee: false }
+    const CAMION_CON_CARGO = { ...CAMION_01, chargesFee: true }
+
+    it.each([["Tarjeta", "tarjeta", "AUT-1"], ["Enlace de pago", "enlace", "LNK-1"]])(
+      "en una tienda que no cobra, %s va sin cargo y sin línea de cargo",
+      async (etiqueta, medio, ref) => {
+        const { falso } = await renderPOS({ ubicaciones: [TIENDA_SIN_CARGO] })
+
+        agregar("Martillo de uña")
+        unico(etiqueta)
+
+        expect(screen.queryByText(/cargo por medio de pago/i)).not.toBeInTheDocument()
+        expect(totales().querySelector(".grand")).toHaveTextContent("L 207.00")
+
+        referencia(etiqueta, ref)
+        clicFacturar()
+
+        await waitFor(() => expect(falso.datos.ventas).toHaveLength(1))
+        expect(rpcDeVenta(falso)[1].p_cobros).toEqual([{ medio, monto: 207, referencia: ref, tasa: 0, cargo: 0 }])
+      }
+    )
+
+    it("en una tienda que no cobra, el pago mixto con tarjeta tampoco lleva cargo", async () => {
+      const { falso } = await renderPOS({ ubicaciones: [TIENDA_SIN_CARGO] })
+
+      agregar("Martillo de uña")
+      mixto()
+      marcar("Efectivo")
+      marcar("Tarjeta")
+      importe("Efectivo", "107")
+
+      expect(screen.queryByText(/cargo por medio de pago/i)).not.toBeInTheDocument()
+      expect(totales().querySelector(".grand")).toHaveTextContent("L 207.00")
+      expect(screen.getByLabelText("Importe de Tarjeta")).toHaveValue("100.00")
+
+      clicFacturar()
+
+      await waitFor(() => expect(falso.datos.ventas).toHaveLength(1))
+      expect(falso.datos.ventas[0]).toMatchObject({ total: 207 })
+      expect(Number(falso.datos.ventas[0].cargo_por_medio || 0)).toBe(0)
+    })
+
+    it("en un camión que cobra, la tarjeta lleva el 1.7 %", async () => {
+      const { falso } = await renderPOS({
+        ubicaciones: [CAMION_CON_CARGO],
+        ubicacionOperativa: "camion-01",
+        existencias: existenciasEnBodega().map((e) => ({ ...e, locationId: "camion-01" })),
+      })
+
+      agregar("Martillo de uña")
+      fireEvent.click(await screen.findByRole("checkbox", { name: /isv/i }))
+      unico("Tarjeta")
+
+      expect(screen.getByText("Cargo por medio de pago (1.7 %)")).toBeInTheDocument()
+
+      referencia("Tarjeta", "AUT-1")
+      clicFacturar()
+
+      await waitFor(() => expect(falso.datos.ventas).toHaveLength(1))
+      expect(rpcDeVenta(falso)[1].p_cobros[0]).toMatchObject({ medio: "tarjeta", tasa: 1.7 })
+    })
+
+    it("si apagan el interruptor con la pantalla abierta, avisa, no registra, muestra el total nuevo y pide confirmar otra vez", async () => {
+      const { falso } = await renderPOS({ ubicaciones: [{ ...BODEGA, chargesFee: true }] })
+
+      agregar("Martillo de uña")
+      unico("Tarjeta")
+      referencia("Tarjeta", "AUT-1")
+
+      expect(totales().querySelector(".grand")).toHaveTextContent("L 210.52")
+
+      // El administrador lo apaga en Configuración desde otro equipo.
+      falso.datos.ubicaciones.find((u) => u.id === "bodega").cobra_cargo = false
+
+      Swal.fire.mockClear()
+      clicFacturar()
+
+      await waitFor(() =>
+        expect(Swal.fire).toHaveBeenCalledWith(
+          expect.objectContaining({
+            title: "El porcentaje adicional cambió",
+            text: expect.stringMatching(/en lunacell bodega no se cobra porcentaje adicional/i),
+          })
+        )
+      )
+      expect(falso.datos.ventas).toHaveLength(0)
+      await waitFor(() => expect(totales().querySelector(".grand")).toHaveTextContent("L 207.00"))
+      expect(screen.queryByText(/cargo por medio de pago/i)).not.toBeInTheDocument()
+
+      clicFacturar()
+
+      await waitFor(() => expect(falso.datos.ventas).toHaveLength(1))
+      expect(falso.datos.ventas[0]).toMatchObject({ total: 207 })
+    })
+
+    it("sin la 0067 (sin la columna) sigue cobrando como hoy", async () => {
+      await renderPOS()
+
+      agregar("Martillo de uña")
+      unico("Tarjeta")
+
+      expect(screen.getByText("Cargo por medio de pago (1.7 %)")).toBeInTheDocument()
+    })
   })
 })
 

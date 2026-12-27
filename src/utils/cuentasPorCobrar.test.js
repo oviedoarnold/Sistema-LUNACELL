@@ -325,8 +325,8 @@ describe("los saldos iniciales (0058)", () => {
     const previa = previaDelReparto(cuenta.obligaciones, 14000)
 
     expect(previa).toEqual([
-      { tipo: "saldo_inicial", clave: "s1", ventaId: null, numero: "Saldo inicial", aplicado: 12000, saldoAnterior: 12000, saldoPosterior: 0 },
-      { tipo: "factura", clave: "v1", ventaId: "v1", numero: "FAC-00001", aplicado: 2000, saldoAnterior: 5000, saldoPosterior: 3000 },
+      { tipo: "saldo_inicial", clave: "s1", ventaId: null, ubicacionId: "u1", numero: "Saldo inicial", aplicado: 12000, saldoAnterior: 12000, saldoPosterior: 0 },
+      { tipo: "factura", clave: "v1", ventaId: "v1", ubicacionId: null, numero: "FAC-00001", aplicado: 2000, saldoAnterior: 5000, saldoPosterior: 3000 },
     ])
   })
 

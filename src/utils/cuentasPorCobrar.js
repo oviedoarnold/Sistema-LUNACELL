@@ -58,6 +58,8 @@ function aFacturaPendiente(venta) {
     isoDate: venta.isoDate,
     timestamp: venta.timestamp,
     vencimiento: venta.dueDate || null,
+    // Dónde se vendió: decide si un abono que la cubre cobra el porcentaje adicional (0067).
+    ubicacionId: venta.locationId || null,
     total: Number(venta.total || 0),
     abonado: getSalePaid(venta),
     saldo: getSaleBalance(venta),
@@ -222,6 +224,7 @@ export function previaDelReparto(obligaciones = [], monto) {
       tipo: obligacion.tipo || "factura",
       clave: obligacion.clave ?? obligacion.ventaId,
       ventaId: obligacion.ventaId ?? null,
+      ubicacionId: obligacion.ubicacionId ?? null,
       numero: obligacion.numero,
       aplicado: redondear(aplicado),
       saldoAnterior: obligacion.saldo,

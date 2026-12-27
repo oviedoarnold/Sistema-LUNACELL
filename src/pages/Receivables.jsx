@@ -2,7 +2,7 @@ import { useContext, useMemo, useState } from "react"
 import { FaCheckCircle, FaHandHoldingUsd, FaList, FaSearch } from "react-icons/fa"
 import Swal from "sweetalert2"
 
-import { ClientsContext, ProductContext, SalesContext } from "../context/contexts"
+import { ClientsContext, LocationsContext, ProductContext, SalesContext } from "../context/contexts"
 import { useAuth } from "../hooks/useAuth"
 import EmptyState from "../components/crud/EmptyState"
 import PageHeader from "../components/crud/PageHeader"
@@ -38,9 +38,17 @@ function Receivables() {
   } = useContext(SalesContext)
   const { clients = [] } = useContext(ClientsContext)
   const { company, refrescarEmpresa } = useContext(ProductContext)
+  const { locations = [], refrescar: refrescarUbicaciones } = useContext(LocationsContext) || {}
 
   // El contador consulta las cuentas; no registra cobros (0036).
-  const { soloLectura } = useAuth()
+  const { soloLectura, user } = useAuth()
+
+  /*
+    Dónde se cobra el porcentaje adicional (0067): en la ubicación de quien cobra;
+    si no tiene una, en la de lo que el abono cubre (lo decide el modal con la previa).
+  */
+  const cobraEn = (ubicacionId) => locations.find((u) => String(u.id) === String(ubicacionId))?.chargesFee
+  const cobraQuienCobra = user?.locationId ? cobraEn(user.locationId) !== false : null
 
   /*
     company llega nula —no ausente— mientras la empresa no ha cargado, así
@@ -145,8 +153,10 @@ function Receivables() {
 
       await refrescarVentas().catch(() => {})
 
-      // Si cambió el porcentaje adicional, el cargo se vuelve a calcular con el vigente.
-      if (problema?.motivo === "porcentaje-cambiado") await refrescarEmpresa?.().catch(() => {})
+      // Si cambió el porcentaje adicional o dónde se cobra, el cargo se vuelve a calcular con lo vigente.
+      if (problema?.motivo === "porcentaje-cambiado" || problema?.motivo === "reglas-distintas") {
+        await Promise.all([refrescarEmpresa?.(), refrescarUbicaciones?.()]).catch(() => {})
+      }
 
       return
     } finally {
@@ -318,6 +328,8 @@ function Receivables() {
           cuenta={cuentaDelCobro}
           moneda={moneda}
           tasas={company?.cargos}
+          cobraQuienCobra={cobraQuienCobra}
+          cobraEn={cobraEn}
           cobrando={enviando}
           error={errorDeCobro}
           onConfirmar={confirmarCobro}

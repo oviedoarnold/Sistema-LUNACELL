@@ -180,6 +180,8 @@ const aFilaDeUbicacion = (ubicacion) => ({
   vende: ubicacion.sells !== false,
   emite_fiscal: ubicacion.fiscal === true,
   vende_sin_conexion: ubicacion.offline === true,
+  // Solo si la prueba la trae: sin ella la base es anterior a la 0067.
+  ...(ubicacion.chargesFee === undefined ? {} : { cobra_cargo: ubicacion.chargesFee }),
   creada_en: "2026-01-01",
 })
 

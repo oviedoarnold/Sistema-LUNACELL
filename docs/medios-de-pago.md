@@ -78,6 +78,42 @@ El servidor. El navegador manda cada cobro con su `tasa` y su `cargo`:
 | Sin conexión, con la tasa que regía en la fecha de la venta | Se registra con esa tasa |
 | Sin conexión, con otra tasa | Va a conciliación (`precio-distinto`) y conserva lo cobrado |
 
+### Dónde se cobra: interruptor por ubicación (0067)
+
+Los porcentajes siguen siendo de la empresa. Desde la 0067 cada ubicación tiene la
+marca `ubicaciones.cobra_cargo`, y en **Configuración → Porcentaje adicional → Dónde se
+cobra** hay un interruptor por cada ubicación activa. Donde está apagado, la tasa que
+rige para tarjeta y enlace es **0**: el cobro se acepta sin cargo y se rechaza con cargo.
+
+- **Al instalar todas quedan cobrando** (`default true`), también las creadas antes de
+  publicar. La migración no apaga ninguna: apagar las tiendas y la bodega es una decisión
+  del administrador, después de publicar.
+- **Solo un administrador** la cambia, con `configurar_cargo_de_ubicacion(ubicacion, cobra)`.
+  Un disparador sobre `ubicaciones` rechaza (`42501`) que alguien con el permiso de
+  ubicaciones, sin ser administrador, cambie la columna directamente o cree una ubicación
+  que no cobra. Los demás ven el interruptor en solo lectura.
+- **Historial**: `cambios_de_cargo_por_ubicacion` guarda ubicación, valor anterior y nuevo,
+  quién y cuándo. Lo anota un disparador, también para un cambio hecho fuera de la
+  aplicación. No se modifica ni se borra, y solo lo lee el administrador de su empresa.
+- La regla es **dónde se recibe el dinero**:
+
+| Cobro | Regla que se aplica |
+|---|---|
+| Venta en el POS (contado, pago único o mixto) | La ubicación de la venta |
+| Abono (también a un saldo inicial) | La ubicación de quien cobra. Si no tiene una (un administrador sin ubicación), la de las facturas o saldos que cubre; si cubre ubicaciones con reglas distintas, `LM008`: hay que registrar un abono para cada una. En efectivo o transferencia no importa |
+| Pedido o consolidado cobrado al entregar | La ubicación que entrega y cobra. Al facturarlo en otra ubicación se conserva el cargo cobrado |
+| Venta sin conexión | La regla que regía en esa ubicación en la fecha de la venta (por el historial). La copia local guarda la marca al descargarse |
+| Devolución, anulación, reimpresión | El cargo guardado; no se recalcula nada |
+
+- Con la ubicación apagada, el rechazo en línea es `LM007` con «En X no se cobra
+  porcentaje adicional por tarjeta. Revisa el total y vuelve a confirmar.» El POS y el
+  cobro de cuentas vuelven a leer la empresa y las ubicaciones y muestran el total nuevo.
+- Donde no se cobra no aparece la línea del cargo ni un 0.00, ni en pantalla ni en el
+  ticket o la carta.
+- La aplicación anterior a la 0067 sigue funcionando contra la base con la 0067 mientras
+  todas cobren. Y la aplicación nueva contra una base sin la 0067 cobra como siempre y no
+  muestra los interruptores.
+
 ## ISV por venta
 
 La casilla de ISV del POS nace marcada solo en una ubicación de tipo `tienda`, y el

@@ -8,6 +8,7 @@ import {
   crearUbicacion,
   actualizarUbicacion,
   cambiarEstadoUbicacion,
+  configurarCargoDeUbicacion,
 } from "../lib/api/ubicaciones"
 
 /*
@@ -93,6 +94,15 @@ function LocationsProvider({ children }) {
     [refrescar]
   )
 
+  // Si la ubicación cobra el porcentaje adicional (0067): solo un administrador.
+  const cambiarCargoDeUbicacion = useCallback(
+    async (id, cobra) => {
+      await configurarCargoDeUbicacion(id, cobra)
+      await refrescar()
+    },
+    [refrescar]
+  )
+
   const obtenerUbicacionPorId = useCallback(
     (id) => locations.find((u) => String(u.id) === String(id)) || null,
     [locations]
@@ -118,6 +128,7 @@ function LocationsProvider({ children }) {
       agregarUbicacion,
       editarUbicacion,
       cambiarEstado,
+      cambiarCargoDeUbicacion,
       obtenerUbicacionPorId,
       refrescar,
     }),
@@ -129,6 +140,7 @@ function LocationsProvider({ children }) {
       agregarUbicacion,
       editarUbicacion,
       cambiarEstado,
+      cambiarCargoDeUbicacion,
       obtenerUbicacionPorId,
       refrescar,
     ]
