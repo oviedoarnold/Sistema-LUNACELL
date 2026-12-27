@@ -201,8 +201,9 @@ describe("buildFiscalSnapshot", () => {
 describe("rango con el número completo del SAR", () => {
   const conNumeroCompleto = {
     ...fiscalValido,
-    rtn: "05019026325393",
-    cai: "4E4114-8C7D98-C8F9E0-63BE03-090927-02",
+    // Ficticios: el repositorio es público.
+    rtn: "99999999999999",
+    cai: "AAAAAA-BBBBBB-CCCCCC-DDDDDD-EEEEEE-00",
     rangoDesde: "0000010100000001",
     rangoHasta: "0000010100001500",
     fechaLimiteEmision: "2027-04-30",

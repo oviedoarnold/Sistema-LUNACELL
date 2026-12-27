@@ -298,6 +298,8 @@ const MOTIVOS_DE_VENTA = {
   LN001: "precio-negociado-invalido",
   // Factura fuera del rango autorizado del CAI (0065). El mensaje dice qué pasó.
   FS001: "fuera-de-rango-fiscal",
+  // Factura fiscal con el CAI vencido (0065).
+  FS002: "cai-vencido",
   42501: "sin-permiso",
   // Devoluciones y reembolsos (0052). Los mensajes de la base ya dicen qué corregir.
   DV001: "datos-invalidos",

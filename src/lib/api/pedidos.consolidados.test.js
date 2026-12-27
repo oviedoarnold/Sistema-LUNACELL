@@ -191,4 +191,10 @@ describe("pedidos consolidados: lo que viaja y cómo se lee", () => {
     await expect(facturarConsolidado("pco-1")).rejects.toMatchObject({ motivo: "envio-por-resolver", message: "El envío PED-000001 está por resolver" })
     await expect(entregarPedido({ ...PEDIDO, consolidadoId: "pco-1" }, "k")).rejects.toMatchObject({ motivo: "estado-no-permite", codigo: "PC004" })
   })
+
+  it("el CAI vencido (FS002) llega con su mensaje al facturar el consolidado", async () => {
+    montar({ facturar_consolidado: () => ({ data: null, error: { code: "FS002", message: "El CAI venció el 30/04/2027" } }) })
+
+    await expect(facturarConsolidado("pco-1")).rejects.toMatchObject({ motivo: "cai-vencido", codigo: "FS002", message: "El CAI venció el 30/04/2027" })
+  })
 })

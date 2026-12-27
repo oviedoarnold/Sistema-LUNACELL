@@ -161,6 +161,16 @@ describe("facturar, la bandeja, el detalle y los avisos", () => {
     expect(r).toMatchObject({ ventaId: "v-1", numeroFactura: "VTA-000001", yaFacturado: true })
   })
 
+  // 0065: el rechazo fiscal llega con el mensaje de la base, que dice qué hacer.
+  it.each([
+    ["FS001", "fuera-de-rango-fiscal", "Se agotó el rango autorizado"],
+    ["FS002", "cai-vencido", "El CAI venció el 30/04/2027"],
+  ])("facturar con %s llega como «%s» con el mensaje de la base", async (code, motivo, message) => {
+    montar({ facturar_pedido: () => ({ data: null, error: { code, message } }) })
+
+    await expect(facturarPedido("ped-1")).rejects.toMatchObject({ motivo, codigo: code, message })
+  })
+
   it("la bandeja pide la vista y el estado", async () => {
     const llamadas = montar({ bandeja_de_pedidos: () => ({ data: [{ ...RESUMEN, leido: true }], error: null }) })
     const lista = await traerBandeja({ vista: "enviados", estado: "todos" })

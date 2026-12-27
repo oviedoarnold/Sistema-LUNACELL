@@ -43,6 +43,8 @@ const MOTIVOS = {
   PC009: "actualizar-aplicacion",
   // Factura fuera del rango autorizado del CAI (0065).
   FS001: "fuera-de-rango-fiscal",
+  // Factura fiscal con el CAI vencido (0065).
+  FS002: "cai-vencido",
   42501: "sin-permiso",
 }
 
