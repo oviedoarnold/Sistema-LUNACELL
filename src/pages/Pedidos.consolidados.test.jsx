@@ -106,7 +106,7 @@ async function renderConsolidados({ detalle = DETALLE(), bandeja = null } = {}) 
         avisos_de_pedidos: () => ({ data: { pendientes: 0, sin_leer: 0, ultimos: [] }, error: null }),
         bandeja_de_consolidados: anotar("bandeja_de_consolidados", () => bandeja || [{ ...detalle, total: 2500, cobrado: 800, saldo: 1700 }]),
         detalle_de_consolidado: anotar("detalle_de_consolidado", () => detalle),
-        facturar_consolidado: anotar("facturar_consolidado", () => ({ ...detalle, estado: "facturado", numero_factura: "INT-000010", ya_facturado: false })),
+        facturar_consolidado: anotar("facturar_consolidado", () => ({ ...detalle, estado: "facturado", numero_factura: "INT-000010", ya_facturado: false, es_fiscal: false })),
         cerrar_consolidado: anotar("cerrar_consolidado", () => ({ ...detalle, estado: "cerrado" })),
         cancelar_consolidado: anotar("cancelar_consolidado", () => ({ ...detalle, estado: "cancelado" })),
       },
@@ -177,7 +177,12 @@ describe("Pedidos: consolidados (0061)", () => {
     expect(pregunta.text).toMatch(/Cobrado en los orígenes: L 800.00/)
 
     await waitFor(() => expect(llamadas).toContainEqual(["facturar_consolidado", { p_consolidado: "pco-1", p_fecha_vencimiento: "2031-02-20" }]))
-    await waitFor(() => expect(Swal.fire).toHaveBeenCalledWith(expect.objectContaining({ title: "Factura INT-000010 emitida" })))
+    // Un documento interno no se anuncia como factura.
+    await waitFor(() =>
+      expect(Swal.fire).toHaveBeenCalledWith(
+        expect.objectContaining({ title: "Documento interno INT-000010 emitido", text: expect.stringMatching(/^Un solo documento para los/) })
+      )
+    )
   })
 
   it("cerrar pide confirmación y dice que no factura; cancelar todo pide el motivo", async () => {

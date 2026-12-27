@@ -550,7 +550,12 @@ export async function facturarConsolidado(consolidadoId, fechaVencimiento = null
     "facturar el pedido consolidado"
   )
 
-  return { ...aDetalleDeConsolidadoDeApp(data), yaFacturado: Boolean(data.ya_facturado) }
+  // es_fiscal solo viene cuando se emite ahora; en una repetición queda en null.
+  return {
+    ...aDetalleDeConsolidadoDeApp(data),
+    yaFacturado: Boolean(data.ya_facturado),
+    esFiscal: typeof data.es_fiscal === "boolean" ? data.es_fiscal : null,
+  }
 }
 
 export async function cancelarConsolidado(consolidadoId, motivo, clave) {

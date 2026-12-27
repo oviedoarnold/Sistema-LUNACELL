@@ -8,6 +8,17 @@
   letra se mide en puntos y no cambia con el número de productos: un ticket
   largo crece hacia abajo, no se encoge. El ancho es el área imprimible
   (72 mm en papel de 80, 48 mm en papel de 58) y llega por --tk-ancho.
+
+  .tk-cai: el número de autorización completo en una línea en 80 mm. A 8 pt
+  en negrita cabe en 72 mm aun con el más ancho posible (37 caracteres, todo
+  letras). En 58 mm puede usar dos líneas.
+
+  :where(.tk) p no suma especificidad, así los márgenes de cada clase (firma,
+  letras, ejemplar) sí se aplican. La negrita se fija en 700: dentro de un
+  bloque ya en negrita, «bolder» subía a 900 y Windows usaba Arial Black.
+
+  Los comentarios van aquí y no dentro del texto: la hoja viaja dentro del
+  ticket y su texto forma parte del documento.
 */
 export const ESTILOS_DEL_TICKET = `
 .tk {
@@ -25,9 +36,7 @@ export const ESTILOS_DEL_TICKET = `
   overflow-wrap: anywhere;
 }
 .tk *, .tk *::before, .tk *::after { box-sizing: border-box; color: #000; }
-/* Sin especificidad: los márgenes de cada clase (firma, letras, ejemplar) sí se aplican. */
 :where(.tk) p { margin: 0; }
-/* Negrita es 700: dentro de un bloque ya en negrita, «bolder» subía a 900 y Windows usaba Arial Black. */
 .tk b, .tk strong { font-weight: 700; }
 .tk-entero { white-space: nowrap; }
 .tk-centro { text-align: center; }
@@ -37,6 +46,8 @@ export const ESTILOS_DEL_TICKET = `
 .tk-razon { font-weight: 700; text-align: center; margin-top: 1mm; }
 .tk-dato { text-align: center; }
 .tk-sep { border: 0; border-top: 0.3mm dashed #000; margin: 2mm 0; height: 0; }
+.tk-cai { font-size: 8pt; font-weight: 700; text-align: center; white-space: nowrap; letter-spacing: 0; }
+.tk[data-ancho-de-papel="58"] .tk-cai { white-space: normal; }
 .tk-titulo { font-size: 12pt; font-weight: 700; text-align: center; letter-spacing: 0.5pt; }
 .tk-numero { font-size: 11pt; font-weight: 700; text-align: center; }
 .tk-fila { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; column-gap: 2mm; }

@@ -7,7 +7,7 @@ import {
 
 import { formatRangeNumber } from "../utils/fiscal"
 
-import { formatMoney } from "../utils/format"
+import { fechaDeTexto, formatMoney } from "../utils/format"
 import RegaliasDelDocumento from "./documents/RegaliasDelDocumento"
 import LogoLunacell from "./LogoLunacell"
 import { etiquetaDelCargo } from "../utils/mediosDePago"
@@ -166,7 +166,7 @@ function InvoiceTemplate({
 
           {sale.anulacion && (
             <span>
-              Anulado el {sale.anulacion.fecha} · Motivo: {sale.anulacion.motivo}
+              Anulado el {fechaDeTexto(sale.anulacion.fecha)} · Motivo: {sale.anulacion.motivo}
             </span>
           )}
         </div>
@@ -184,7 +184,7 @@ function InvoiceTemplate({
             <span>Fecha</span>
 
             <b>
-              {sale.date ||
+              {fechaDeTexto(sale.date) ||
                 new Date().toLocaleDateString(
                   "es-HN"
                 )}
@@ -211,7 +211,7 @@ function InvoiceTemplate({
               </span>
 
               <b>
-                {sale.dueDate}
+                {fechaDeTexto(sale.dueDate)}
               </b>
             </div>
           )}
@@ -494,10 +494,7 @@ function InvoiceTemplate({
               Fecha límite de emisión
             </span>
             <b>
-              {
-                sale.fiscal
-                  .fechaLimiteEmision
-              }
+              {fechaDeTexto(sale.fiscal.fechaLimiteEmision)}
             </b>
           </div>
         </div>

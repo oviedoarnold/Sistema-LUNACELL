@@ -53,13 +53,13 @@ describe("TicketDeFactura: contenido de la factura fiscal", () => {
     expect(posiciones.every((p) => p >= 0)).toBe(true)
     expect([...posiciones].sort((a, b) => a - b)).toEqual(posiciones)
 
-    expect(valorDe(raiz, "CAI")).toBe(EMPRESA_FICTICIA.fiscal.cai)
+    expect(raiz.querySelector(".tk-cai")).toHaveTextContent(EMPRESA_FICTICIA.fiscal.cai)
     expect(valorDe(raiz, "Condición")).toBe("CONTADO")
     expect(valorDe(raiz, "Cliente")).toBe("Cliente de Prueba")
     expect(valorDe(raiz, "RTN cliente")).toBe("11111111111111")
     expect(valorDe(raiz, "Vendedor")).toBe("Vendedora de Prueba")
     expect(valorDe(raiz, "Rango autorizado")).toBe("000-001-01-00000001 al 000-001-01-00009999")
-    expect(valorDe(raiz, "Fecha límite de emisión")).toBe("2099-12-31")
+    expect(valorDe(raiz, "Fecha límite de emisión")).toBe("31/12/2099")
   })
 
   it("cada producto lleva cantidad, precio guardado, código y su total", () => {
@@ -127,10 +127,10 @@ describe("TicketDeFactura: crédito, abonos, regalías y anulación", () => {
     const raiz = ticket(credito())
 
     expect(valorDe(raiz, "Condición")).toBe("CRÉDITO")
-    expect(valorDe(raiz, "Vence")).toBe("2027-01-25")
-    expect(valorDe(raiz, "Abonado")).toBe("400.00")
+    expect(valorDe(raiz, "Vence")).toBe("25/01/2027")
+    expect(valorDe(raiz, "Abonado 26/12/2026")).toBe("400.00")
     expect(valorDe(raiz, "SALDO PENDIENTE L")).toBe("750.00")
-    expect(screen.getByText("PENDIENTE DE PAGO")).toHaveTextContent("Vence el 2027-01-25")
+    expect(screen.getByText("PENDIENTE DE PAGO")).toHaveTextContent("Vence el 25/01/2027")
     expect(raiz.querySelector(".tk-firma")).toHaveTextContent("Recibí conforme: nombre y firma")
   })
 
@@ -218,4 +218,140 @@ describe("TicketDeFactura: solo para la factura fiscal", () => {
 
     expect(container).toBeEmptyDOMElement()
   })
+})
+
+describe("TicketDeFactura: ajustes de la revisión (pagos, fechas y abonos)", () => {
+  const sumaDeMedios = (raiz, etiquetas) =>
+    Math.round(etiquetas.reduce((s, e) => s + Number(valorDe(raiz, e).replaceAll(",", "")), 0) * 100) / 100
+
+  it("con tarjeta, el medio muestra lo pagado con su cargo y cuadra con el total", () => {
+    const venta = {
+      ...facturaDePrueba({ subtotal: 1000, isv: 150, total: 1150, cargo: 80.5, tasaCargo: 7 }),
+      cobros: [{ medio: "tarjeta", monto: 1150, tasa: 7, cargo: 80.5, referencia: "1234" }],
+    }
+    const raiz = ticket(venta)
+
+    expect(valorDe(raiz, "TOTAL L")).toBe("1,230.50")
+    expect(valorDe(raiz, "Tarjeta")).toBe("1,230.50")
+  })
+
+  it("en pago mixto, uno con cargo y otro sin él, la suma de los medios es el total", () => {
+    const venta = {
+      ...facturaDePrueba({ subtotal: 1000, isv: 150, total: 1150, cargo: 42, tasaCargo: 7 }),
+      cobros: [
+        { medio: "efectivo", monto: 550 },
+        { medio: "tarjeta", monto: 600, tasa: 7, cargo: 42, referencia: "1234" },
+      ],
+    }
+    const raiz = ticket(venta)
+
+    expect(valorDe(raiz, "Efectivo")).toBe("550.00")
+    expect(valorDe(raiz, "Tarjeta")).toBe("642.00")
+    expect(sumaDeMedios(raiz, ["Efectivo", "Tarjeta"])).toBe(1192)
+    expect(valorDe(raiz, "TOTAL L")).toBe("1,192.00")
+  })
+
+  it("todas las fechas salen como dd/mm/aaaa, sin correrse un día", () => {
+    const raiz = ticket(
+      facturaDePrueba({
+        formaPago: "credito",
+        abonos: [{ id: "a1", monto: 100, fecha: "2026-12-26T16:31:00Z" }],
+        extra: { fecha_vencimiento: "2027-01-01", fecha_limite_emision_emision: "2027-04-30" },
+      })
+    )
+
+    expect(valorDe(raiz, "Vence")).toBe("01/01/2027")
+    expect(valorDe(raiz, "Fecha límite de emisión")).toBe("30/04/2027")
+    expect(raiz.querySelector(".tk-sello")).toHaveTextContent("Vence el 01/01/2027")
+    expect(raiz.textContent).not.toMatch(/\d{4}-\d{2}-\d{2}/)
+  })
+
+  it("un solo abono es una sola línea", () => {
+    const raiz = ticket(facturaDePrueba({ formaPago: "credito", abonos: [{ id: "a1", monto: 1000, fecha: "2026-12-26T16:31:00Z" }] }))
+    const lineas = Array.from(raiz.querySelectorAll(".tk-fila > b")).filter((b) => b.textContent === "1,000.00")
+
+    expect(lineas).toHaveLength(1)
+    expect(valorDe(raiz, "Abonado 26/12/2026")).toBe("1,000.00")
+    expect(raiz.textContent).not.toContain("Total abonado")
+  })
+
+  it("con varios abonos, cada uno y al final el total abonado", () => {
+    const raiz = ticket(
+      facturaDePrueba({
+        formaPago: "credito",
+        abonos: [
+          { id: "a1", monto: 300, fecha: "2026-12-26T16:31:00Z" },
+          { id: "a2", monto: 200, fecha: "2026-12-28T16:31:00Z" },
+        ],
+      })
+    )
+
+    expect(valorDe(raiz, "Abono 26/12/2026")).toBe("300.00")
+    expect(valorDe(raiz, "Abono 28/12/2026")).toBe("200.00")
+    expect(valorDe(raiz, "Total abonado")).toBe("500.00")
+  })
+
+  it("un crédito sin abonos no muestra una línea en 0.00", () => {
+    const raiz = ticket(facturaDePrueba({ formaPago: "credito" }))
+
+    expect(raiz.textContent).not.toMatch(/Abonado|Abono|Total abonado/)
+    expect(valorDe(raiz, "SALDO PENDIENTE L")).toBeTruthy()
+  })
+
+  it("el CAI va en su propia línea, sin partirse en papel de 80 mm", () => {
+    const raiz = ticket(facturaDePrueba())
+    const cai = raiz.querySelector(".tk-cai")
+
+    expect(cai).toHaveTextContent(EMPRESA_FICTICIA.fiscal.cai)
+    expect(ESTILOS_DEL_TICKET).toMatch(/\.tk-cai \{[^}]*white-space: nowrap;/)
+    expect(ESTILOS_DEL_TICKET).toMatch(/\.tk\[data-ancho-de-papel="58"\] \.tk-cai \{[^}]*white-space: normal;/)
+  })
+})
+
+describe("TicketDeFactura: cada caso en 80 y en 58 mm", () => {
+  const base = { subtotal: 1000, isv: 150, total: 1150 }
+  const abono = (id, monto, dia) => ({ id, monto, fecha: `2026-12-${dia}T16:31:00Z` })
+  const casos = [
+    ["efectivo", { ...facturaDePrueba(base), cobros: [{ medio: "efectivo", monto: 1150 }] }, { Efectivo: "1,150.00", "TOTAL L": "1,150.00" }],
+    [
+      "tarjeta con cargo",
+      { ...facturaDePrueba({ ...base, cargo: 80.5, tasaCargo: 7 }), cobros: [{ medio: "tarjeta", monto: 1150, tasa: 7, cargo: 80.5 }] },
+      { Tarjeta: "1,230.50", "TOTAL L": "1,230.50" },
+    ],
+    [
+      "mixto",
+      {
+        ...facturaDePrueba({ ...base, cargo: 42, tasaCargo: 7 }),
+        cobros: [{ medio: "efectivo", monto: 550 }, { medio: "tarjeta", monto: 600, tasa: 7, cargo: 42 }],
+      },
+      { Efectivo: "550.00", Tarjeta: "642.00", "TOTAL L": "1,192.00" },
+    ],
+    ["crédito sin abonos", facturaDePrueba({ ...base, formaPago: "credito" }), { "SALDO PENDIENTE L": "1,150.00" }],
+    ["crédito con un abono", facturaDePrueba({ ...base, formaPago: "credito", abonos: [abono("a1", 400, 26)] }), { "Abonado 26/12/2026": "400.00", "SALDO PENDIENTE L": "750.00" }],
+    [
+      "crédito con varios abonos",
+      facturaDePrueba({ ...base, formaPago: "credito", abonos: [abono("a1", 400, 26), abono("a2", 100, 27)] }),
+      { "Abono 26/12/2026": "400.00", "Abono 27/12/2026": "100.00", "Total abonado": "500.00", "SALDO PENDIENTE L": "650.00" },
+    ],
+    [
+      "anulada",
+      facturaDePrueba({
+        ...base,
+        estado: "anulada",
+        extra: { anulaciones_venta: [{ id: "an1", anulada_en: "2026-12-26T18:00:00Z", motivo: "Error de captura", usuario_nombre: "Admin" }] },
+      }),
+      { "TOTAL L": "1,150.00" },
+    ],
+  ]
+
+  for (const ancho of [80, 58]) {
+    it.each(casos)(`${ancho} mm: %s`, (_, venta, esperado) => {
+      const raiz = ticket(venta, { ancho })
+
+      expect(raiz.dataset.anchoDePapel).toBe(String(ancho))
+      for (const [etiqueta, valor] of Object.entries(esperado)) expect(valorDe(raiz, etiqueta)).toBe(valor)
+      expect(raiz.textContent).not.toMatch(/\d{4}-\d{2}-\d{2}/)
+      if (venta.status === "anulada") expect(raiz.textContent).toContain("Anulado el 26/12/2026")
+    })
+  }
 })

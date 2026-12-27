@@ -58,3 +58,15 @@ export function fechaYHora(iso) {
     minute: "2-digit",
   })
 }
+
+/*
+  Una fecha de calendario de la base (2027-04-30) como se lee en un documento:
+  30/04/2027. Se corta el texto y no se pasa por Date: así no depende de la
+  zona horaria y nunca sale un día antes. Lo que no tiene esa forma (una
+  fecha ya escrita, o vacía) vuelve igual.
+*/
+export function fechaDeTexto(valor) {
+  const partes = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(valor ?? ""))
+
+  return partes ? `${partes[3]}/${partes[2]}/${partes[1]}` : String(valor ?? "")
+}

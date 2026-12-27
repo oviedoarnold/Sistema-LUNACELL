@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest"
 
 import {
+  fechaDeTexto,
   formatMoney,
   toISODate,
   toISODateInDays,
@@ -125,5 +126,31 @@ describe("formatDateForDisplay", () => {
     expect(formatDateForDisplay(new Date(2026, 7, 28))).toMatch(
       /^\d{2}\/\d{2}\/\d{4}$/
     )
+  })
+})
+
+describe("fechaDeTexto", () => {
+  it("convierte la fecha de la base a dd/mm/aaaa cortando el texto", () => {
+    expect(fechaDeTexto("2027-04-30")).toBe("30/04/2027")
+    expect(fechaDeTexto("2027-01-01")).toBe("01/01/2027")
+    expect(fechaDeTexto("2026-12-31T23:59:59Z")).toBe("31/12/2026")
+  })
+
+  it("no pasa por Date, así que la zona horaria no lo mueve un día", () => {
+    const original = globalThis.Date
+    globalThis.Date = function () {
+      throw new Error("no debe usar Date")
+    }
+    try {
+      expect(fechaDeTexto("2027-01-01")).toBe("01/01/2027")
+    } finally {
+      globalThis.Date = original
+    }
+  })
+
+  it("deja igual lo que ya viene escrito y lo vacío", () => {
+    expect(fechaDeTexto("26/12/2026")).toBe("26/12/2026")
+    expect(fechaDeTexto("")).toBe("")
+    expect(fechaDeTexto(null)).toBe("")
   })
 })

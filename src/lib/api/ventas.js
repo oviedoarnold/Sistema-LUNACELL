@@ -126,6 +126,12 @@ function prefijoDelNumero(numero) {
   return partes ? { establecimiento: partes[1], puntoEmision: partes[2], tipoDocumento: partes[3] } : {}
 }
 
+/*
+  Si una fila de ventas es fiscal. Se mira la marca Y el CAI (ver isFiscal
+  más abajo). La usan también los avisos de Pedidos.
+*/
+export const esFilaFiscal = (fila) => Boolean(fila?.es_fiscal) || Boolean(String(fila?.cai_emision || "").trim())
+
 export function aVentaDeApp(fila, empresa) {
   const nombreCliente = fila.nombre_cliente || "Consumidor Final"
 
@@ -192,13 +198,9 @@ export function aVentaDeApp(fila, empresa) {
       INV-3.3— sella cai_emision sin escribir la marca. Mirar solo una de
       las dos dejaría fuera las facturas del otro.
     */
-    isFiscal:
-      Boolean(fila.es_fiscal) ||
-      Boolean(String(fila.cai_emision || "").trim()),
+    isFiscal: esFilaFiscal(fila),
 
-    fiscal:
-      Boolean(fila.es_fiscal) ||
-      Boolean(String(fila.cai_emision || "").trim())
+    fiscal: esFilaFiscal(fila)
         ? {
             cai: fila.cai_emision || "",
             /*

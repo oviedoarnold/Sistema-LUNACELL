@@ -1,5 +1,5 @@
 import { formatRangeNumber } from "../../utils/fiscal"
-import { hora } from "../../utils/format"
+import { fechaDeTexto, hora } from "../../utils/format"
 import { etiquetaDelCargo, etiquetaDelMedio } from "../../utils/mediosDePago"
 import { totalEnLetras } from "../../utils/numeroALetras"
 import { ANCHOS_DE_TICKET, EJEMPLARES } from "../../utils/papelDeFactura"
@@ -126,6 +126,31 @@ function Totales({ sale }) {
   )
 }
 
+/*
+  Lo que el cliente pagó con cada medio: el importe más el cargo de ese medio
+  (tarjeta o enlace). Así la suma de los medios es el TOTAL del ticket. Son los
+  importes que ya trae el cobro; aquí no se calcula ningún cargo.
+*/
+const pagadoCon = (cobro) => Number(cobro.monto || 0) + Number(cobro.cargo || 0)
+
+// Un abono es una línea; varios, una línea cada uno y el total al final.
+function Abonos({ abonos, total }) {
+  if (abonos.length === 1) {
+    const [a] = abonos
+
+    return <Fila etiqueta={`Abonado${a.date ? ` ${fechaDeTexto(a.date)}` : ""}`} valor={importe(a.amount)} />
+  }
+
+  return (
+    <>
+      {abonos.map((a, i) => (
+        <Fila key={a.id ?? i} etiqueta={`Abono${a.date ? ` ${fechaDeTexto(a.date)}` : ""}`} valor={importe(a.amount)} />
+      ))}
+      {abonos.length > 1 && <Fila etiqueta="Total abonado" valor={importe(total)} />}
+    </>
+  )
+}
+
 function Pagos({ sale, credito }) {
   const medios = Array.isArray(sale.cobros) ? sale.cobros : []
   const abonos = abonosDe(sale)
@@ -137,20 +162,13 @@ function Pagos({ sale, credito }) {
     <section aria-label="Pagos">
       <hr className="tk-sep" />
       {medios.map((c) => (
-        <Fila key={c.medio} etiqueta={etiquetaDelMedio(c.medio)} valor={importe(c.monto)} />
+        <Fila key={c.medio} etiqueta={etiquetaDelMedio(c.medio)} valor={importe(pagadoCon(c))} />
       ))}
-      {abonos.map((a, i) => (
-        <Fila key={a.id ?? i} etiqueta={`Abono${a.date ? ` ${a.date}` : ""}`} valor={importe(a.amount)} />
-      ))}
+      <Abonos abonos={abonos} total={abonadoDe(sale)} />
       {ajustes.map((a, i) => (
         <Fila key={a.id ?? `ajuste-${i}`} etiqueta="Ajuste por devolución" valor={importe(a.amount)} />
       ))}
-      {credito && (
-        <>
-          <Fila etiqueta="Abonado" valor={importe(abonadoDe(sale))} />
-          <Fila className="tk-saldo" etiqueta="SALDO PENDIENTE L" valor={importe(saldoDe(sale))} />
-        </>
-      )}
+      {credito && <Fila className="tk-saldo" etiqueta="SALDO PENDIENTE L" valor={importe(saldoDe(sale))} />}
     </section>
   )
 }
@@ -165,7 +183,8 @@ function TicketDeFactura({ sale, ancho = 80, ejemplar = "original", leyenda = ""
   const estado = estadoDe(sale)
   const anulada = estado === "anulada"
   const cliente = nombreDelClienteDe(sale)
-  const fecha = sale.isoDate ? `${sale.date} ${hora(sale.isoDate)}` : sale.date
+  const fecha = sale.isoDate ? `${fechaDeTexto(sale.date)} ${hora(sale.isoDate)}` : fechaDeTexto(sale.date)
+  const vence = fechaDeTexto(sale.dueDate)
 
   return (
     <div className="tk" style={{ "--tk-ancho": `${medida.imprimible}mm` }} data-ancho-de-papel={medida.papel}>
@@ -176,7 +195,8 @@ function TicketDeFactura({ sale, ancho = 80, ejemplar = "original", leyenda = ""
       <Emisor empresa={empresa} fiscal={fiscal} />
 
       <hr className="tk-sep" />
-      <Fila etiqueta="CAI" valor={fiscal.cai} largo />
+      <p className="tk-centro">CAI</p>
+      <p className="tk-cai">{fiscal.cai}</p>
       <hr className="tk-sep" />
 
       <p className="tk-titulo">FACTURA</p>
@@ -187,7 +207,7 @@ function TicketDeFactura({ sale, ancho = 80, ejemplar = "original", leyenda = ""
           DOCUMENTO ANULADO
           {sale.anulacion && (
             <span>
-              Anulado el {sale.anulacion.fecha} · Motivo: {sale.anulacion.motivo}
+              Anulado el {fechaDeTexto(sale.anulacion.fecha)} · Motivo: {sale.anulacion.motivo}
             </span>
           )}
         </div>
@@ -196,7 +216,7 @@ function TicketDeFactura({ sale, ancho = 80, ejemplar = "original", leyenda = ""
       <hr className="tk-sep" />
       <Fila etiqueta="Fecha" valor={fecha} />
       <Fila etiqueta="Condición" valor={credito ? "CRÉDITO" : "CONTADO"} />
-      {credito && sale.dueDate && <Fila etiqueta="Vence" valor={sale.dueDate} />}
+      {credito && vence && <Fila etiqueta="Vence" valor={vence} />}
       <Fila etiqueta="Cliente" valor={esConsumidorFinal(cliente) ? "CONSUMIDOR FINAL" : cliente} largo />
       {sale.rtn && <Fila etiqueta="RTN cliente" valor={sale.rtn} />}
       {sale.soldBy && <Fila etiqueta="Vendedor" valor={sale.soldBy} largo />}
@@ -212,7 +232,7 @@ function TicketDeFactura({ sale, ancho = 80, ejemplar = "original", leyenda = ""
       {estado === "pendiente" && (
         <div className="tk-sello">
           PENDIENTE DE PAGO
-          {sale.dueDate && <span>Vence el {sale.dueDate}</span>}
+          {vence && <span>Vence el {vence}</span>}
         </div>
       )}
 
@@ -227,7 +247,7 @@ function TicketDeFactura({ sale, ancho = 80, ejemplar = "original", leyenda = ""
         }
         largo
       />
-      <Fila etiqueta="Fecha límite de emisión" valor={fiscal.fechaLimiteEmision} />
+      <Fila etiqueta="Fecha límite de emisión" valor={fechaDeTexto(fiscal.fechaLimiteEmision)} />
 
       {credito && <p className="tk-firma">Recibí conforme: nombre y firma</p>}
 

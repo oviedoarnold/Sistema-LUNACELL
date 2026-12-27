@@ -29,6 +29,14 @@ La factura fiscal (venta con `es_fiscal`, la de Lunacell Store) se imprime en la
 - **PDF** (`descargarTicketPDF`): una página del ancho del papel y del alto del ticket, con el contenido a tamaño real.
 - Imprimir o descargar solo lee la venta: no crea ventas ni consume números.
 
+## Lo que muestra el ticket
+
+- Cada medio de pago muestra lo que se pagó con él, incluido su cargo (tarjeta o enlace): la suma de los medios es el TOTAL.
+- Un solo abono es una sola línea («Abonado dd/mm/aaaa»). Con varios, cada uno y al final «Total abonado». Sin abonos, no hay línea en 0.00.
+- Todas las fechas salen como dd/mm/aaaa. Se convierten cortando el texto (`fechaDeTexto`), sin pasar por la zona horaria. La carta y el documento interno usan el mismo formato.
+- El CAI va completo en una línea en 80 mm (8 pt). En 58 mm puede ocupar dos.
+- Los avisos al emitir dicen «Factura» solo si la venta es fiscal; si no, «Documento interno» (`avisoDelDocumento`).
+
 ## Datos del emisor
 
 - **RTN:** el de la empresa, también al reimprimir.

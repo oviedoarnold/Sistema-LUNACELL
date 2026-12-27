@@ -6,6 +6,8 @@ import { FaEye, FaInbox } from "react-icons/fa"
 import EmptyState from "../components/crud/EmptyState"
 import PageHeader from "../components/crud/PageHeader"
 import VentanaDeVenta from "../components/documents/VentanaDeVenta"
+import { avisoDelDocumento } from "../lib/nombreDelDocumento"
+import { esFilaFiscal } from "../lib/api/ventas"
 import DetalleDePedido from "../components/pedidos/DetalleDePedido"
 import FormularioDeCancelacion from "../components/pedidos/FormularioDeCancelacion"
 import PedidosConsolidados from "../components/pedidos/PedidosConsolidados"
@@ -220,12 +222,21 @@ function Pedidos() {
 
   // La factura emitida: se refrescan las ventas y se muestra para imprimir.
   const mostrarFactura = async (resultado, yaEstaba) => {
-    await refrescarVentas?.().catch(() => {})
+    const filas = await Promise.resolve(refrescarVentas?.()).catch(() => null)
     setFacturaId(resultado.ventaId)
+
+    /*
+      Factura o documento interno, con la regla de los títulos. facturar_pedido
+      lo dice; facturar en el origen no, y se mira la venta recién leída. Si no
+      se sabe, el aviso no lo afirma.
+    */
+    const fila = Array.isArray(filas) ? filas.find((f) => f.id === resultado.ventaId) : null
+    const esFiscal = typeof resultado.esFiscal === "boolean" ? resultado.esFiscal : fila && esFilaFiscal(fila)
+    const nombre = esFiscal === null || esFiscal === undefined ? "Documento" : avisoDelDocumento({ fiscal: esFiscal })
 
     Swal.fire({
       icon: yaEstaba ? "info" : "success",
-      title: yaEstaba ? "El pedido ya estaba facturado" : `Factura ${resultado.numeroFactura}`,
+      title: yaEstaba ? "El pedido ya estaba facturado" : `${nombre} ${resultado.numeroFactura}`,
       text: yaEstaba
         ? `Otro dispositivo lo facturó antes: ${resultado.numeroFactura}. No se emitió otra factura.`
         : `Pedido ${resultado.numero} facturado en ${resultado.destino}. No se descontó inventario ni se cobró de nuevo.`,

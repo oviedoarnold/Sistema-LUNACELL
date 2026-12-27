@@ -41,6 +41,7 @@ import { totalesDe } from "../lib/sinConexion/venta"
 import { useClienteDelDocumento } from "../hooks/useClienteDelDocumento"
 import DocumentPreviewModal from "../components/documents/DocumentPreviewModal"
 import VentanaDeVenta from "../components/documents/VentanaDeVenta"
+import { avisoDelDocumento } from "../lib/nombreDelDocumento"
 import ComprobanteProvisional from "../components/sinConexion/ComprobanteProvisional"
 import EstadoSinConexion from "../components/sinConexion/EstadoSinConexion"
 import PrecioDeLinea from "../components/pos/PrecioDeLinea"
@@ -1330,9 +1331,10 @@ function POS() {
       Swal.fire({
         icon: "success",
 
-        title: `Factura ${
+        // «Factura» solo si la base la emitió como fiscal; si no, «Documento interno».
+        title: `${avisoDelDocumento(createdSale)} ${
           createdSale.invoiceNumber ||
-          "generada"
+          "generado"
         }`,
 
         text:
