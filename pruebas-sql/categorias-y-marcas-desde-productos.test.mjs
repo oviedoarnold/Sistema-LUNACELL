@@ -137,14 +137,10 @@ describe("0063: quién crea categorías y marcas", () => {
     expect(await contar(db, "marcas_producto", "empresa_id = $1", [e.id])).toBe(0)
   })
 
-  it("el vendedor sigue sin cambiar, desactivar ni borrar, y sin escribir directo en las tablas", async () => {
+  // Cambiar, desactivar, reactivar y eliminar con «products» llegó con la 0068 (categorias-y-marcas-desde-inventario).
+  it("el vendedor no escribe directo en las tablas", async () => {
     const e = await empresa()
     const cat = await e.categoria(e.vendedor, "Cargadores", "CAR")
-    const mar = await e.marca(e.vendedor, "Samsung", "SAM")
-
-    expect((await rechazo(fila(e.vendedor.authId, "select public.guardar_categoria_de_producto($1, 'Otra', 'OTR', null, false) as r", [cat.id]))).code).toBe("42501")
-    expect((await rechazo(fila(e.vendedor.authId, "select public.guardar_marca_de_producto($1, 'Otra', 'OTR', false) as r", [mar.id]))).code).toBe("42501")
-    expect((await rechazo(fila(e.vendedor.authId, "select public.eliminar_categoria_de_producto($1) as r", [cat.id]))).code).toBe("42501")
 
     for (const tabla of ["categorias_producto", "marcas_producto", "codigos_de_producto_asignados"]) {
       expect((await rechazo(como(e.vendedor.authId, `select * from ${tabla}`))).code).toBe("42501")

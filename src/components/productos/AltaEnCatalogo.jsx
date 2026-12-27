@@ -6,8 +6,8 @@ import { comoCodigo, mismoNombre, nombresParecidos, sugerirAbreviatura, sugerirP
 /*
   «+ Nueva categoría» y «+ Nueva marca» dentro del formulario de producto (0063). Un
   panel en el mismo formulario: no lo cierra ni toca lo ya escrito. Lo creado queda
-  elegido. Quien tiene «products» crea; cambiar, desactivar o reactivar sigue siendo
-  del administrador en Configuración.
+  elegido. Cambiar, desactivar, reactivar o eliminar se hace en la ventana «Categorías
+  y marcas» de Inventario, que abre el mismo permiso «products» (0068).
 
   La base decide: valida, asigna el bloque y rechaza lo repetido. Si dice que el nombre
   ya existe (otro usuario lo acaba de crear), se recarga el catálogo y se elige ese, si
@@ -47,7 +47,7 @@ const TIPOS = {
   },
 }
 
-const desactivada = (r) => `«${r.name}» ya existe, desactivada: pide al administrador que la reactive.`
+const desactivada = (nombre) => `«${nombre}» ya existe, desactivada: reactívala en «Categorías y marcas», en Inventario.`
 
 export default function AltaEnCatalogo({ tipo, id, catalogo, nombreInicial = "", onRecargar, onElegida, onCerrar }) {
   const t = TIPOS[tipo]
@@ -69,10 +69,10 @@ export default function AltaEnCatalogo({ tipo, id, catalogo, nombreInicial = "",
   const parecidos = nombresParecidos(nombre, registros.filter((r) => r.active))
   const hayGenerica = tipo === "marca" && registros.some((r) => r.abbreviation === "GEN" || mismoNombre(r.name, "Genérica"))
 
-  // Uno que ya existe: activo se elige; desactivado, se dice a quién pedirlo.
+  // Uno que ya existe: activo se elige; desactivado, se dice dónde reactivarlo.
   const elegirExistente = (registro, mensaje) => {
     if (registro.active) onElegida(registro, mensaje)
-    else setError(desactivada(registro))
+    else setError(desactivada(registro.name))
   }
 
   const crear = async () => {
@@ -136,6 +136,15 @@ export default function AltaEnCatalogo({ tipo, id, catalogo, nombreInicial = "",
 
     if (e.campo === "nombre" && mismo) {
       elegirExistente(mismo, `Otro usuario acaba de crear «${mismo.name}»: quedó elegida.`)
+      return
+    }
+
+    /*
+      Sin la lista vigente, el aviso de la base (0063) todavía diría «pide al
+      administrador»: se dice dónde se reactiva ahora.
+    */
+    if (e.campo === "nombre" && /desactivada/i.test(e.message)) {
+      setError(desactivada(limpio))
       return
     }
 

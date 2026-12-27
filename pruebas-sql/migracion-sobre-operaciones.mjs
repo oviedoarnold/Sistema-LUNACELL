@@ -132,3 +132,28 @@ export async function fotoDeDatos({ db, e }, { detalle = "*", tablas = [] } = {}
 
   return foto
 }
+
+/*
+  La estructura de `public` para comparar antes y después de una migración: cada
+  función (cuerpo, modo, search_path, permisos de ejecución y resultado), las políticas,
+  los disparadores, las columnas, las restricciones, los índices y los privilegios.
+*/
+export async function estructuraPublica(db) {
+  const filas = async (consulta) => (await db.query(consulta)).rows
+
+  return {
+    funciones: await filas(`select replace(p.oid::regprocedure::text, 'public.', '') as firma, md5(p.prosrc) as cuerpo, p.prosecdef,
+                                   p.provolatile, p.proconfig::text as config, p.proacl::text as acl, pg_get_function_result(p.oid) as resultado
+                              from pg_proc p where p.pronamespace = 'public'::regnamespace order by 1`),
+    politicas: await filas("select tablename, policyname, cmd, roles::text, qual, with_check from pg_policies where schemaname = 'public' order by 1, 2"),
+    disparadores: await filas(`select tgrelid::regclass::text as tabla, tgname as nombre, tgenabled::text as estado from pg_trigger
+                                where not tgisinternal and tgrelid::regclass::text not like 'auth.%' order by 1, 2`),
+    columnas: await filas(`select table_name as tabla, column_name as columna, data_type as tipo, is_nullable as nula, column_default as omision
+                             from information_schema.columns where table_schema = 'public' order by 1, 2`),
+    restricciones: await filas(`select conrelid::regclass::text as tabla, conname as nombre, pg_get_constraintdef(oid) as definicion
+                                  from pg_constraint where connamespace = 'public'::regnamespace order by 1, 2`),
+    indices: await filas("select tablename as tabla, indexname as nombre, indexdef as definicion from pg_indexes where schemaname = 'public' order by 1, 2"),
+    privilegios: await filas(`select table_name as tabla, grantee as rol, privilege_type as privilegio
+                                from information_schema.role_table_grants where table_schema = 'public' order by 1, 2, 3`),
+  }
+}
