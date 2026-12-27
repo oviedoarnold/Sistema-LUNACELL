@@ -303,6 +303,44 @@ describe("POS sin conexión en una ubicación habilitada", () => {
     expect(servidor.recibidas[0].p_cobros).toEqual([{ medio: "enlace", monto: 180, referencia: "", tasa: 1.7, cargo: 3.06 }])
   })
 
+  it("si al tomar la copia la ubicación no cobraba el porcentaje adicional, vende sin cargo (0067)", async () => {
+    await renderPOS({ ubicacion: { ...CAMION, chargesFee: false } })
+    await esperarCopia()
+    await quitarConexion()
+
+    agregar("Martillo de uña")
+    fireEvent.click(screen.getByRole("radio", { name: "Enlace de pago" }))
+
+    expect(screen.queryByText(/cargo por medio de pago/i)).not.toBeInTheDocument()
+
+    fireEvent.click(botonGuardarSinConexion())
+    await waitFor(() => expect(screen.getByText(/1 venta pendiente de sincronizar/i)).toBeInTheDocument())
+
+    await devolverConexion()
+
+    await waitFor(() => expect(servidor.recibidas).toHaveLength(1))
+    expect(servidor.recibidas[0].p_cobros).toEqual([{ medio: "enlace", monto: 180, referencia: "", tasa: 0, cargo: 0 }])
+  })
+
+  it("una venta hecha antes de apagar el interruptor se sincroniza después con el cargo de su momento (0067)", async () => {
+    const { falso } = await renderPOS({ ubicacion: { ...CAMION, chargesFee: true } })
+    await esperarCopia()
+    await quitarConexion()
+
+    agregar("Martillo de uña")
+    fireEvent.click(screen.getByRole("radio", { name: "Enlace de pago" }))
+    fireEvent.click(botonGuardarSinConexion())
+    await waitFor(() => expect(screen.getByText(/1 venta pendiente de sincronizar/i)).toBeInTheDocument())
+
+    // Mientras estaba sin conexión, el administrador apagó el interruptor.
+    falso.datos.ubicaciones.find((u) => u.id === "camion-01").cobra_cargo = false
+
+    await devolverConexion()
+
+    await waitFor(() => expect(servidor.recibidas).toHaveLength(1))
+    expect(servidor.recibidas[0].p_cobros).toEqual([{ medio: "enlace", monto: 180, referencia: "", tasa: 1.7, cargo: 3.06 }])
+  })
+
   it("en un camión la casilla de ISV nace desmarcada, y sin ella sincroniza con tasa 0", async () => {
     await renderPOS()
     await esperarCopia()

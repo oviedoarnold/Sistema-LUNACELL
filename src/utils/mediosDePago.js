@@ -49,6 +49,34 @@ export const tasaValida = (tasa) =>
 export const cargoDe = (medio, monto, tasa) =>
   llevaCargo(medio) ? Math.round((centavos(monto) * Math.round(Number(tasa) * 100)) / 10000) / 100 : 0
 
+/*
+  Las tasas que rigen donde se recibe el dinero (0067). El porcentaje es de la
+  empresa; cada ubicación decide si lo cobra. Donde no se cobra rige 0: tarjeta y
+  enlace viajan con tasa 0 y cargo 0, que es lo que la base acepta allí. `cobra`
+  sin definir (base sin la 0067, copia local anterior) es la regla de antes: se cobra.
+*/
+export const tasasDondeSeCobra = (tasas, cobra) => (cobra === false ? { tarjeta: 0, enlace: 0 } : tasas)
+
+export const ABONO_CON_REGLAS_DISTINTAS =
+  "Este abono cubre deudas de ubicaciones donde el porcentaje adicional se cobra y de otras donde no. Para cobrarlo con tarjeta o enlace, regístralo por separado, un abono para cada una."
+
+/*
+  Las tasas de un abono, con la regla de registrar_pago_con_medios() (0067): las de
+  la ubicación de quien cobra (`cobraQuienCobra`, verdadero o falso); si no tiene
+  una (null), las de lo que el abono cubre, en el orden de la previa. Si cubre
+  ubicaciones con reglas distintas, `mezcla`: con tarjeta o enlace la base lo
+  rechaza, y la pantalla lo dice antes.
+*/
+export function tasasDelAbono(tasas, cobraQuienCobra, cobraLoCubierto = []) {
+  if (typeof cobraQuienCobra === "boolean") return { tasas: tasasDondeSeCobra(tasas, cobraQuienCobra), mezcla: false }
+
+  const reglas = new Set(cobraLoCubierto.map((cobra) => cobra !== false))
+
+  if (reglas.size > 1) return { tasas, mezcla: true }
+
+  return { tasas: tasasDondeSeCobra(tasas, !reglas.has(false)), mezcla: false }
+}
+
 export const cargoDeCobros = (cobros) =>
   (cobros || []).reduce((suma, c) => suma + centavos(c.cargo || 0), 0) / 100
 

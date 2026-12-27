@@ -153,6 +153,7 @@ sql_paths = [
   "./migrations/0064_reabastecimiento_por_ubicacion.sql",
   "./migrations/0065_rango_fiscal_en_la_emision.sql",
   "./migrations/0066_razon_social_y_correo_de_la_empresa.sql",
+  "./migrations/0067_cargo_por_ubicacion.sql",
   "./seed.sql",
 ]
 

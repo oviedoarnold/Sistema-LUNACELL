@@ -588,18 +588,24 @@ export function crearSupabaseFalso({
   */
   const cargoDistinto = (cobros) => {
     const empresa = (datos.empresas || [])[0] || {}
+    // Desde la 0067, en la ubicación de quien cobra: donde no se cobra, rige 0.
+    const usuario = (datos.usuarios || []).find((u) => u.auth_id === sesion?.user?.id)
+    const ubicacion = (datos.ubicaciones || []).find((u) => u.id === usuario?.ubicacion_id)
+    const cobra = ubicacion?.cobra_cargo !== false
 
     for (const c of cobros || []) {
       if (c.medio !== "tarjeta" && c.medio !== "enlace") continue
       if (c.tasa === undefined && c.cargo === undefined) continue
 
-      const rige = Number(empresa[`tasa_cargo_${c.medio}`])
+      const rige = cobra ? Number(empresa[`tasa_cargo_${c.medio}`]) : 0
       const cargo = Math.round((Math.round(Number(c.monto) * 100) * Math.round(rige * 100)) / 10000) / 100
 
       if ((c.tasa !== undefined && Number(c.tasa) !== rige) || (c.cargo !== undefined && Number(c.cargo) !== cargo)) {
         const etiqueta = c.medio === "tarjeta" ? "Tarjeta" : "Enlace de pago"
 
-        return `El porcentaje adicional de ${etiqueta} es ${rige} %. Revisa el total y vuelve a confirmar.`
+        return cobra
+          ? `El porcentaje adicional de ${etiqueta} es ${rige} %. Revisa el total y vuelve a confirmar.`
+          : `En ${ubicacion.nombre} no se cobra porcentaje adicional por ${etiqueta.toLowerCase()}. Revisa el total y vuelve a confirmar.`
       }
     }
 
@@ -1811,6 +1817,42 @@ export function crearSupabaseFalso({
         }
 
         return Promise.resolve(respuesta)
+      }
+
+      // configurar_cargo_de_ubicacion() (0067): solo un administrador, y cada cambio al historial.
+      if (nombre === "configurar_cargo_de_ubicacion") {
+        const falla = fallaDe(nombre, "rpc")
+
+        if (falla) return Promise.resolve({ data: null, error: falla })
+
+        const usuario = (datos.usuarios || []).find((u) => u.auth_id === sesion?.user?.id && u.activo !== false)
+
+        if (usuario?.rol !== "admin") {
+          return Promise.resolve(rechazo("42501", "Solo un administrador decide dónde se cobra el porcentaje adicional"))
+        }
+
+        const ubicacion = (datos.ubicaciones || []).find((u) => u.id === argumentos.p_ubicacion)
+
+        if (!ubicacion) return Promise.resolve(rechazo("42501", "La ubicación no existe en tu empresa"))
+
+        const cobraba = ubicacion.cobra_cargo !== false
+
+        datos.cambios_de_cargo_por_ubicacion = datos.cambios_de_cargo_por_ubicacion || []
+
+        if (cobraba !== argumentos.p_cobra) {
+          datos.cambios_de_cargo_por_ubicacion.push({
+            id: datos.cambios_de_cargo_por_ubicacion.length + 1,
+            ubicacion_id: ubicacion.id,
+            cobraba,
+            cobra: argumentos.p_cobra,
+            cambiado_por_nombre: usuario.nombre,
+            cambiado_en: "2026-12-28T15:00:00.000Z",
+          })
+        }
+
+        ubicacion.cobra_cargo = argumentos.p_cobra
+
+        return Promise.resolve({ data: { ubicacion_id: ubicacion.id, cobraba, cobra: argumentos.p_cobra }, error: null })
       }
 
       // configurar_cargos_por_medio() (0044): solo un administrador, y cada cambio al historial.

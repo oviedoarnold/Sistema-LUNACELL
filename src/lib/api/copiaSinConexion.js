@@ -18,7 +18,11 @@ import { traerTodosLosPrecios } from "./preciosPorCliente"
   mientras se descargaba se descuenta de más, nunca de menos.
 */
 
-const COLUMNAS_UBICACION = "id, nombre, tipo, activa, vende, emite_fiscal, vende_sin_conexion"
+/*
+  Toda la fila: así trae `cobra_cargo` (0067) cuando la base lo tiene, y sin la 0067
+  la consulta sigue funcionando. Nombrar la columna la rompería en una base sin ella.
+*/
+const COLUMNAS_UBICACION = "*"
 const COLUMNAS_EMPRESA = "id, nombre, direccion, telefono, moneda, tasa_isv, tasa_cargo_tarjeta, tasa_cargo_enlace"
 
 // Null si no viene: sin ella, sin conexión no se cobra con ese medio.
@@ -75,7 +79,12 @@ export async function descargarCopia({ perfil, ahora = () => new Date() }) {
     empresaId: perfil.empresa_id,
     usuarioAuth: perfil.authId,
     ubicacionId,
-    ubicacion: { id: fila.id, nombre: fila.nombre, tipo: fila.tipo, vendeSinConexion, emiteFiscal },
+    /*
+      `cobraCargo`: si aquí se cobra el porcentaje adicional al tomar la copia (0067).
+      Si el administrador lo cambia mientras tanto, el servidor lo nota al sincronizar
+      y la venta va a conciliación, igual que con un cambio del porcentaje.
+    */
+    ubicacion: { id: fila.id, nombre: fila.nombre, tipo: fila.tipo, vendeSinConexion, emiteFiscal, cobraCargo: fila.cobra_cargo !== false },
     empresa: {
       nombre: empresa?.nombre || "",
       direccion: empresa?.direccion || "",

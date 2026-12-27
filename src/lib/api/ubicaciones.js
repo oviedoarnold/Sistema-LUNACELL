@@ -22,6 +22,13 @@ export const aUbicacionDeApp = (fila) => ({
   // Si factura, y si con numeración fiscal: deciden a dónde se puede enviar un pedido (0045).
   sells: fila.vende !== false,
   fiscal: fila.emite_fiscal === true,
+  /*
+    Si cobra el porcentaje adicional de tarjeta y enlace (0067). Sin la 0067 la fila
+    no trae la columna: se cobra en todas, como antes, y Configuración no muestra
+    los interruptores (`cargoConfigurable`).
+  */
+  chargesFee: fila.cobra_cargo !== false,
+  cargoConfigurable: Object.hasOwn(fila, "cobra_cargo"),
   createdAt: fila.creada_en || "",
 })
 
@@ -253,4 +260,48 @@ export async function cambiarEstadoUbicacion(id, activa) {
     .eq("id", id)
 
   if (error) fallo(error, "cambiar el estado de la ubicación")
+}
+
+/*
+  Si la ubicación cobra el porcentaje adicional (0067). Lo decide la base: solo un
+  administrador, para una ubicación de su empresa, y cada cambio queda en el
+  historial con quién y cuándo. Devuelve el valor que quedó.
+*/
+export async function configurarCargoDeUbicacion(ubicacionId, cobra) {
+  const { data, error } = await supabase.rpc("configurar_cargo_de_ubicacion", {
+    p_ubicacion: ubicacionId,
+    p_cobra: Boolean(cobra),
+  })
+
+  if (error) {
+    if (error.code === "42501") {
+      console.error("No se pudo cambiar el porcentaje adicional de la ubicación:", error)
+      throw new Error(`${String(error.message || "").trim() || "No tienes permiso para cambiarlo"}.`)
+    }
+
+    fallo(error, "cambiar el porcentaje adicional de la ubicación")
+  }
+
+  return data?.cobra === true
+}
+
+// Los últimos cambios por ubicación. La base solo se los muestra al administrador.
+export async function traerCambiosDeCargoPorUbicacion({ limite = 6 } = {}) {
+  const { data, error } = await supabase
+    .from("cambios_de_cargo_por_ubicacion")
+    .select("id, ubicacion_id, cobraba, cobra, cambiado_por_nombre, cambiado_en")
+    .order("cambiado_en", { ascending: false })
+    .order("id", { ascending: false })
+    .limit(limite)
+
+  if (error) fallo(error, "cargar los cambios del porcentaje adicional por ubicación")
+
+  return (data || []).map((c) => ({
+    id: c.id,
+    ubicacionId: c.ubicacion_id,
+    cobraba: c.cobraba === true,
+    cobra: c.cobra === true,
+    por: c.cambiado_por_nombre,
+    en: c.cambiado_en,
+  }))
 }

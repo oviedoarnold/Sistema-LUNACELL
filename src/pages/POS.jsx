@@ -33,6 +33,7 @@ import {
   etiquetaDelCargo,
   problemaDelSelector,
   selectorVacio,
+  tasasDondeSeCobra,
   textoDeTasas,
 } from "../utils/mediosDePago"
 import { tipoDeUbicacion } from "../lib/api/ubicaciones"
@@ -192,13 +193,6 @@ function POS() {
   )
 
   /*
-    El porcentaje adicional de tarjeta y enlace, igual: el de la empresa, o el de
-    la copia local sin conexión. Si el administrador lo cambia, el servidor rechaza
-    lo calculado con el anterior y la pantalla lo vuelve a leer.
-  */
-  const tasasDeCargo = modoSinConexion ? copiaLocal?.empresa?.cargos : company?.cargos
-
-  /*
     La casilla de ISV nace marcada solo en la tienda, y el vendedor la cambia si
     hace falta. Hasta saber el tipo de la ubicación no se puede facturar: una venta
     de la tienda no debe salir sin ISV por haber pulsado antes de tiempo.
@@ -213,7 +207,7 @@ function POS() {
     conexión se cae con el modo elegido, el pedido no se envía: no se convierte
     en una venta de aquí.
   */
-  const { locations = [] } = useContext(LocationsContext) || {}
+  const { locations = [], refrescar: refrescarUbicaciones } = useContext(LocationsContext) || {}
   const [operacion, setOperacion] = useState("venta")
   const [destinoId, setDestinoId] = useState("")
   const [primaTexto, setPrimaTexto] = useState("")
@@ -227,6 +221,18 @@ function POS() {
   const puedeEnviarPedido = Boolean(ubicacionId) && !modoSinConexion && destinos.length > 0
   const destino = esPedido ? destinos.find((u) => String(u.id) === String(destinoId)) || null : null
   const nombreDeAqui = locations.find((u) => String(u.id) === String(ubicacionId))?.name || ""
+
+  /*
+    El porcentaje adicional de tarjeta y enlace: el de la empresa, o el de la copia
+    local sin conexión, y solo si esta ubicación lo cobra (0067); si no, rige 0 y no
+    aparece la línea del cargo. Lo mismo vale para el pedido, que se cobra aquí. Si
+    el administrador cambia el porcentaje o la ubicación, el servidor rechaza lo
+    calculado con lo anterior y la pantalla lo vuelve a leer.
+  */
+  const cobraAqui = modoSinConexion
+    ? copiaLocal?.ubicacion?.cobraCargo
+    : locations.find((u) => String(u.id) === String(ubicacionId))?.chargesFee
+  const tasasDeCargo = tasasDondeSeCobra(modoSinConexion ? copiaLocal?.empresa?.cargos : company?.cargos, cobraAqui)
 
   useEffect(() => {
     if (!ubicacionId || modoSinConexion) return undefined
@@ -1158,7 +1164,7 @@ function POS() {
         }
 
         if (error?.motivo === "porcentaje-cambiado") {
-          await refrescarEmpresa?.().catch(() => {})
+          await Promise.all([refrescarEmpresa?.(), refrescarUbicaciones?.()]).catch(() => {})
           Swal.fire({ icon: "warning", title: "El porcentaje adicional cambió", text: `${error.message} El total ya muestra el porcentaje vigente.` })
 
           return null
@@ -1217,7 +1223,7 @@ function POS() {
 
     // Se cobró con un porcentaje que ya no rige: se lee el vigente y el total se recalcula.
     if (error?.motivo === "porcentaje-cambiado") {
-      await refrescarEmpresa?.().catch(() => {})
+      await Promise.all([refrescarEmpresa?.(), refrescarUbicaciones?.()]).catch(() => {})
 
       Swal.fire({
         icon: "warning",

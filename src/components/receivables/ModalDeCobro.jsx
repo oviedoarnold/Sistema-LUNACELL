@@ -8,11 +8,14 @@ import EtiquetaSaldoInicial from "./EtiquetaSaldoInicial"
 import { formatMoney } from "../../utils/format"
 import { previaDelReparto } from "../../utils/cuentasPorCobrar"
 import {
+  ABONO_CON_REGLAS_DISTINTAS,
   cobrosDelSelector,
+  llevaCargo,
   problemaDelSelector,
   selectorVacio,
   cargoDeCobros,
   etiquetaDelCargo,
+  tasasDelAbono,
   textoDeTasas,
 } from "../../utils/mediosDePago"
 import { CAMPO_DE_IMPORTE } from "../../utils/camposNumericos"
@@ -32,8 +35,15 @@ import { CAMPO_DE_IMPORTE } from "../../utils/camposNumericos"
 function ModalDeCobro({
   cuenta,
   moneda,
-  // El porcentaje adicional vigente de tarjeta y enlace: { tarjeta, enlace }.
-  tasas,
+  // El porcentaje adicional de la empresa para tarjeta y enlace: { tarjeta, enlace }.
+  tasas: tasasDeLaEmpresa,
+  /*
+    Dónde se cobra el porcentaje (0067). `cobraQuienCobra`: verdadero o falso en la
+    ubicación de quien cobra; null si no tiene una, y entonces decide `cobraEn`
+    con la ubicación de lo que el abono cubre.
+  */
+  cobraQuienCobra = null,
+  cobraEn,
   cobrando,
   error,
   onConfirmar,
@@ -55,6 +65,14 @@ function ModalDeCobro({
     // Saldos iniciales primero y después las facturas: el orden del motor.
     return previaDelReparto(cuenta.obligaciones || cuenta.facturas, Math.min(montoNumero, cuenta.deudaTotal))
   }, [cuenta.obligaciones, cuenta.facturas, cuenta.deudaTotal, montoNumero])
+
+  const { tasas, mezcla } = tasasDelAbono(
+    tasasDeLaEmpresa,
+    cobraQuienCobra,
+    previa.map((linea) => cobraEn?.(linea.ubicacionId))
+  )
+  const conReglasDistintas =
+    mezcla && Number.isFinite(montoNumero) && cobrosDelSelector(medios, montoNumero, tasas).some((c) => llevaCargo(c.medio))
 
   /*
     Estas dos comprobaciones son cortesía, no seguridad: evitan un viaje
@@ -79,7 +97,7 @@ function ModalDeCobro({
       return false
     }
 
-    const problema = problemaDelSelector(medios, montoNumero, tasas)
+    const problema = conReglasDistintas ? ABONO_CON_REGLAS_DISTINTAS : problemaDelSelector(medios, montoNumero, tasas)
 
     if (problema) {
       setAvisoLocal(problema)
@@ -110,7 +128,7 @@ function ModalDeCobro({
     debe el cliente. Con uno válido, se espera a que los medios lo sumen.
   */
   const montoValido = Number.isFinite(montoNumero) && montoNumero > 0 && montoNumero <= cuenta.deudaTotal
-  const mediosSinCuadrar = montoValido && problemaDelSelector(medios, montoNumero, tasas) !== null
+  const mediosSinCuadrar = montoValido && (conReglasDistintas || problemaDelSelector(medios, montoNumero, tasas) !== null)
 
   return (
     <ModalShell
@@ -229,6 +247,12 @@ function ModalDeCobro({
         />
 
         <AvisoDeMedios valor={medios} total={Number.isFinite(montoNumero) ? montoNumero : 0} tasas={tasas} />
+
+        {montoValido && conReglasDistintas && (
+          <p className="precios-especiales-aviso" role="alert">
+            {ABONO_CON_REGLAS_DISTINTAS}
+          </p>
+        )}
 
         {cargo > 0 && (
           <dl className="cobro-con-cargo">

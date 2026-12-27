@@ -13,6 +13,8 @@ import {
   faltaPorAsignar,
   importeCalculado,
   importeDe,
+  tasasDelAbono,
+  tasasDondeSeCobra,
   leerPorcentaje,
   limpiarImporte,
   problemaDeCobros,
@@ -420,5 +422,33 @@ describe("cómo se escriben", () => {
     expect(textoDeMedios([{ medio: "enlace", monto: 100, referencia: "", cargo: 7, tasa: null }]))
       .toBe("Enlace de pago 100.00 + cargo 7.00")
     expect(textoDeMedios([{ medio: "tarjeta", monto: 100, referencia: "", cargo: 0, tasa: 1.7 }])).toBe("Tarjeta 100.00")
+  })
+})
+
+describe("porcentaje adicional por ubicación (0067)", () => {
+  const TASAS = { tarjeta: 1.7, enlace: 1.7 }
+
+  it("donde no se cobra rige 0; donde se cobra, o sin saberlo, las de la empresa", () => {
+    expect(tasasDondeSeCobra(TASAS, false)).toEqual({ tarjeta: 0, enlace: 0 })
+    expect(tasasDondeSeCobra(TASAS, true)).toBe(TASAS)
+    expect(tasasDondeSeCobra(TASAS, undefined)).toBe(TASAS)
+  })
+
+  it("con tasa 0 la tarjeta no lleva cargo", () => {
+    expect(cobrosDelSelector(elegirMedio(selectorVacio(), "tarjeta"), 207, tasasDondeSeCobra(TASAS, false))).toEqual([
+      { medio: "tarjeta", monto: 207, referencia: "", tasa: 0, cargo: 0 },
+    ])
+  })
+
+  it("el abono sigue a quien cobra cuando tiene ubicación", () => {
+    expect(tasasDelAbono(TASAS, false, [true])).toEqual({ tasas: { tarjeta: 0, enlace: 0 }, mezcla: false })
+    expect(tasasDelAbono(TASAS, true, [false])).toEqual({ tasas: TASAS, mezcla: false })
+  })
+
+  it("sin ubicación de quien cobra, sigue a lo cubierto; con reglas distintas, avisa", () => {
+    expect(tasasDelAbono(TASAS, null, [false, false])).toEqual({ tasas: { tarjeta: 0, enlace: 0 }, mezcla: false })
+    expect(tasasDelAbono(TASAS, null, [true, undefined])).toEqual({ tasas: TASAS, mezcla: false })
+    expect(tasasDelAbono(TASAS, null, [true, false])).toEqual({ tasas: TASAS, mezcla: true })
+    expect(tasasDelAbono(TASAS, null)).toEqual({ tasas: TASAS, mezcla: false })
   })
 })
