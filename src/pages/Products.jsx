@@ -2,6 +2,7 @@ import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "r
 import {
   FaBoxOpen,
   FaExclamationTriangle,
+  FaLayerGroup,
   FaMapMarkerAlt,
   FaPen,
   FaPlus,
@@ -32,6 +33,7 @@ import { CAMPO_DE_CANTIDAD, CAMPO_DE_IMPORTE } from "../utils/camposNumericos"
 import { traerMarcaDeProducto } from "../lib/api/codigosDeProducto"
 import { CampoConAlta, CampoDeCodigo, OpcionesDeCategoria, SelectorDeMarca } from "../components/productos/CodigoDeProducto"
 import AltaEnCatalogo from "../components/productos/AltaEnCatalogo"
+import CategoriasYMarcas from "../components/configuracion/CategoriasYMarcas"
 import CampoDeMinimoDelAlta from "../components/reabastecimiento/CampoDeMinimoDelAlta"
 import { useMinimoDelAlta } from "../hooks/useMinimoDelAlta"
 import { categoriaDelCatalogo, useCodigoGenerado } from "../hooks/useCodigoGenerado"
@@ -117,6 +119,7 @@ function Products() {
     agregarProducto,
     editarProducto,
     quitarProducto,
+    refrescarProductos,
   } = useContext(ProductContext)
 
   const [search, setSearch] = useState("")
@@ -126,6 +129,16 @@ function Products() {
   // El panel «Nueva categoría» o «Nueva marca» abierto (0063) y lo que dijo al crear.
   const [panelAlta, setPanelAlta] = useState(null)
   const [avisoAlta, setAvisoAlta] = useState(null)
+
+  /*
+    La ventana «Categorías y marcas» (0068). Si algo cambió en ella, al cerrarla se
+    vuelve a leer la lista: el nombre corregido de una categoría llega a sus productos
+    en la base. La búsqueda escrita se conserva, y el formulario de producto lee el
+    catálogo cada vez que se abre.
+  */
+  const [ventanaCatalogo, setVentanaCatalogo] = useState(false)
+  const cambioElCatalogo = useRef(false)
+  const marcarCambioDelCatalogo = useCallback(() => { cambioElCatalogo.current = true }, [])
 
   /*
     El estado se pinta en el siguiente render; dos clics dentro del mismo
@@ -339,6 +352,17 @@ function Products() {
 
   const cerrarModal = () => { setModalOpen(false); setImagenElegida(null) }
 
+  const abrirCatalogo = () => { cambioElCatalogo.current = false; setVentanaCatalogo(true) }
+
+  const cerrarCatalogo = () => {
+    setVentanaCatalogo(false)
+
+    if (!cambioElCatalogo.current) return
+
+    cambioElCatalogo.current = false
+    refrescarProductos?.().catch((error) => console.error("No se pudo actualizar la lista de productos:", error))
+  }
+
   // Otra ubicación es otra referencia: lo escrito para la anterior no vale.
   const cambiarUbicacion = (e) => {
     setUbicacionId(e.target.value)
@@ -429,6 +453,7 @@ function Products() {
 
   return <div className="view active crud">
     <PageHeader descripcion={puedeAdministrar ? "Controla tus productos, precios y existencias." : "Consulta los productos, sus precios de venta y su stock."}>
+      {puedeAdministrar && <button type="button" className="btn btn-secondary" onClick={abrirCatalogo}><FaLayerGroup aria-hidden="true" />Categorías y marcas</button>}
       {puedeAdministrar && <button className="btn btn-primary" onClick={openNew}><FaPlus aria-hidden="true" />Nuevo producto</button>}
     </PageHeader>
 
@@ -536,6 +561,16 @@ function Products() {
       <p className="crud-nota">
         Estados y alertas son de {ubicacionVista.locationName}.{puedeVerElTotal ? " Stock total: la suma de todas las ubicaciones." : ""}
       </p>
+    )}
+
+    {ventanaCatalogo && (
+      <ModalShell
+        titulo="Categorías y marcas"
+        onCerrar={cerrarCatalogo}
+        ancho="modal-lg"
+      >
+        <CategoriasYMarcas onCambio={marcarCambioDelCatalogo} />
+      </ModalShell>
     )}
 
     {modalOpen && (

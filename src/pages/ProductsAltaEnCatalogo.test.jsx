@@ -185,7 +185,7 @@ describe("Products: nueva categoría y nueva marca como vendedor", () => {
     expect(screen.queryByRole("button", { name: /^genérica \(gen\)$/i })).not.toBeInTheDocument()
   })
 
-  it("si el nombre ya está en el catálogo lo elige sin crear; si está desactivado, dice a quién pedirlo", async () => {
+  it("si el nombre ya está en el catálogo lo elige sin crear; si está desactivado, dice dónde reactivarlo", async () => {
     const { falso } = await renderizar()
 
     await abrirNuevo()
@@ -196,7 +196,7 @@ describe("Products: nueva categoría y nueva marca como vendedor", () => {
 
     await crearCategoria("Fundas")
 
-    expect(within(panel()).getByRole("alert")).toHaveTextContent("«Fundas» ya existe, desactivada: pide al administrador que la reactive.")
+    expect(within(panel()).getByRole("alert")).toHaveTextContent("«Fundas» ya existe, desactivada: reactívala en «Categorías y marcas», en Inventario.")
 
     await act(async () => {
       fireEvent.click(within(panel()).getByRole("button", { name: /^cancelar$/i }))

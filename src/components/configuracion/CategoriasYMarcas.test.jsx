@@ -20,14 +20,17 @@ const CATEGORIAS = [
 
 const MARCAS = [{ id: "m-sam", nombre: "Samsung", abreviatura: "SAM", activa: true, usada: true }]
 
-function renderSeccion({ rol = "admin", categorias = CATEGORIAS, marcas = MARCAS } = {}) {
+function renderSeccion({ rol = "admin", permisos = ["products"], categorias = CATEGORIAS, marcas = MARCAS, productos } = {}) {
   return renderizarPantalla(
     <AuthProvider>
-      <div className="config">
-        <CategoriasYMarcas />
-      </div>
+      <CategoriasYMarcas />
     </AuthProvider>,
-    { rolDelUsuario: rol, permisosDelUsuario: rol === "admin" ? [] : ["settings", "products"], tablasExtra: { categorias_producto: [...categorias], marcas_producto: [...marcas] } }
+    {
+      rolDelUsuario: rol,
+      permisosDelUsuario: rol === "admin" ? [] : permisos,
+      ...(productos ? { productos } : {}),
+      tablasExtra: { categorias_producto: [...categorias], marcas_producto: [...marcas] },
+    }
   )
 }
 
@@ -44,7 +47,7 @@ beforeEach(() => {
   Swal.fire.mockClear()
 })
 
-describe("Configuración: categorías y marcas", () => {
+describe("Categorías y marcas (ventana de Inventario)", () => {
   it("lista cada categoría con su prefijo, bloque, rango, siguiente número y disponibles", async () => {
     await renderSeccion()
 
@@ -140,10 +143,75 @@ describe("Configuración: categorías y marcas", () => {
     expect(Swal.fire).toHaveBeenLastCalledWith(expect.objectContaining({ title: "No se guardó la categoría", text: "El prefijo CAR ya es de otra categoría" }))
   })
 
-  it("quien no es administrador no la ve", async () => {
-    const { falso } = await renderSeccion({ rol: "vendedor" })
+  it("un vendedor con «products» la ve y administra: crea, corrige, desactiva y elimina", async () => {
+    const { falso } = await renderSeccion({ rol: "vendedor", permisos: ["products", "inventory-own"] })
+    const fila = (nombre) => screen.getByRole("cell", { name: nombre }).closest("tr")
 
-    expect(screen.queryByRole("heading", { name: "Categorías y marcas" })).not.toBeInTheDocument()
-    expect(llamadas(falso, "catalogo_de_codigos")).toHaveLength(0)
+    await screen.findByRole("cell", { name: "Cables" })
+
+    escribir("Nombre", "Parlantes", formulario("Nueva categoría"))
+    escribir("Prefijo", "PAR", formulario("Nueva categoría"))
+    await enviar("Crear categoría")
+
+    fireEvent.click(within(fila("Cables")).getByRole("button", { name: "Editar" }))
+    escribir("Nombre", "Cables USB", formulario("Editar categoría"))
+    await enviar("Guardar categoría")
+
+    await act(async () => fireEvent.click(within(await screen.findByRole("cell", { name: "Cargadores" }).then((c) => c.closest("tr"))).getByRole("button", { name: "Desactivar" })))
+
+    Swal.fire.mockResolvedValueOnce({ isConfirmed: true })
+    await act(async () => fireEvent.click(within(await screen.findByRole("cell", { name: "Parlantes" }).then((c) => c.closest("tr"))).getByRole("button", { name: "Eliminar" })))
+
+    expect(llamadas(falso, "guardar_categoria_de_producto").map((a) => [a.p_nombre, a.p_activa])).toEqual([
+      ["Parlantes", true],
+      ["Cables USB", true],
+      ["Cargadores", false],
+    ])
+    expect(llamadas(falso, "eliminar_categoria_de_producto")).toHaveLength(1)
+    expect(screen.getByRole("cell", { name: "Cables USB" })).toBeInTheDocument()
+    expect(screen.queryByRole("cell", { name: "Parlantes" })).not.toBeInTheDocument()
+  })
+
+  it("al corregir el nombre dice cuántos productos pasan al nombre nuevo y avisa a Inventario", async () => {
+    const onCambio = vi.fn()
+    const { falso } = await renderizarPantalla(
+      <AuthProvider>
+        <CategoriasYMarcas onCambio={onCambio} />
+      </AuthProvider>,
+      {
+        rolDelUsuario: "vendedor",
+        permisosDelUsuario: ["products"],
+        productos: [
+          { id: "p1", code: "LC-CAR-SAM-10001", name: "Cubo", category: "Cargadores", price: 10, stock: 0, minStock: 1 },
+          { id: "p2", code: "MAN-1", name: "Cubo viejo", category: "cargadores ", price: 10, stock: 0, minStock: 1 },
+          { id: "p3", code: "MAN-2", name: "Cable", category: "Cables", price: 10, stock: 0, minStock: 1 },
+        ],
+        tablasExtra: { categorias_producto: [...CATEGORIAS], marcas_producto: [...MARCAS] },
+      }
+    )
+
+    fireEvent.click(within((await screen.findByRole("cell", { name: "Cargadores" })).closest("tr")).getByRole("button", { name: "Editar" }))
+    escribir("Nombre", "Cargadores de pared", formulario("Editar categoría"))
+    await enviar("Guardar categoría")
+
+    expect(Swal.fire).toHaveBeenLastCalledWith(
+      expect.objectContaining({ title: "Categoría guardada", text: "2 productos pasan al nombre nuevo. Sus códigos no cambian." })
+    )
+    expect(falso.datos.productos.map((p) => [p.codigo, p.categoria])).toEqual([
+      ["LC-CAR-SAM-10001", "Cargadores de pared"],
+      ["MAN-1", "Cargadores de pared"],
+      ["MAN-2", "Cables"],
+    ])
+    expect(onCambio).toHaveBeenCalled()
+  })
+
+  it("quien no tiene «products» no la ve ni la pide: solo consulta, solo vende o contador", async () => {
+    for (const [rol, permisos] of [["vendedor", ["products-read", "inventory-own"]], ["vendedor", ["pos"]], ["contador", ["products-read", "inventory-all"]]]) {
+      const { falso, unmount } = await renderSeccion({ rol, permisos })
+
+      expect(screen.queryByRole("form", { name: "Nueva categoría" })).not.toBeInTheDocument()
+      expect(llamadas(falso, "catalogo_de_codigos")).toHaveLength(0)
+      unmount()
+    }
   })
 })

@@ -156,6 +156,17 @@ const accion = (fila, nombre) => within(accionesDe(fila)).getByRole("menuitem", 
 const escribir = (nombre, valor) =>
   fireEvent.change(campo(nombre), { target: { value: valor } })
 
+describe("Settings: categorías y marcas ya no están aquí (0068)", () => {
+  it("ni el administrador ve el apartado ni se pide el catálogo: se administran en Inventario", async () => {
+    const falso = await renderSettings()
+
+    expect(screen.getByRole("heading", { name: /porcentaje adicional/i })).toBeInTheDocument()
+    expect(screen.queryByRole("heading", { name: /categorías y marcas/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole("form", { name: /nueva categoría/i })).not.toBeInTheDocument()
+    expect(falso.rpc.mock.calls.filter(([nombre]) => nombre === "catalogo_de_codigos")).toEqual([])
+  })
+})
+
 describe("Settings: datos de la empresa", () => {
   it("carga los datos guardados en el formulario", async () => {
     await renderSettings()

@@ -1246,11 +1246,32 @@ export function crearSupabaseFalso({
       return { data: { ...alta, repetido: false }, error: null }
     },
 
-    guardar_categoria_de_producto: (a) =>
-      guardarEnCatalogo("categorias_producto", a, {
-        nombre: a.p_nombre, prefijo: String(a.p_prefijo).toUpperCase(), activa: a.p_activa !== false,
+    /*
+      Como la 0068: corregir el nombre lo lleva a los productos que usaban el anterior
+      (sin mayúsculas ni espacios de más) y dice cuántos fueron.
+    */
+    guardar_categoria_de_producto: (a) => {
+      const anterior = a.p_id ? (datos.categorias_producto || []).find((c) => c.id === a.p_id) : null
+      const nombre = String(a.p_nombre || "").trim().replace(/\s+/g, " ")
+      const respuesta = guardarEnCatalogo("categorias_producto", a, {
+        nombre, prefijo: String(a.p_prefijo).toUpperCase(), activa: a.p_activa !== false,
         bloque: a.p_bloque ?? Array.from({ length: 99 }, (_, i) => i + 1).find((b) => !(datos.categorias_producto || []).some((c) => c.bloque === b)),
-      }),
+      })
+      const comoNombre = (texto) => String(texto || "").trim().replace(/\s+/g, " ").toLowerCase()
+      let productos = 0
+
+      if (anterior && anterior.nombre !== nombre) {
+        datos.productos = (datos.productos || []).map((p) => {
+          if (comoNombre(p.categoria) !== comoNombre(anterior.nombre) || p.categoria === nombre) return p
+
+          productos += 1
+
+          return { ...p, categoria: nombre }
+        })
+      }
+
+      return { data: { ...respuesta.data, productos }, error: null }
+    },
 
     guardar_marca_de_producto: (a) =>
       guardarEnCatalogo("marcas_producto", a, { nombre: a.p_nombre, abreviatura: String(a.p_abreviatura).toUpperCase(), activa: a.p_activa !== false }),

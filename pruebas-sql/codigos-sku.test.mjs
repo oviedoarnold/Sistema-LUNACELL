@@ -141,10 +141,11 @@ describe("0062: configuración de categorías y marcas", () => {
     expect(await fila(e.admin.authId, "select public.guardar_marca_de_producto(null, '3M', '3M', true) as r")).toHaveProperty("id")
   })
 
-  it("solo el administrador configura; quien tiene «products» consulta; nadie escribe directo en las tablas", async () => {
+  // Desde la 0068 también configura quien tiene «products» (categorias-y-marcas-desde-inventario).
+  it("sin «products» no se configura; quien lo tiene consulta; nadie escribe directo en las tablas", async () => {
     const e = await empresa()
 
-    for (const quien of [e.vendedor, e.soloPos, e.contador]) {
+    for (const quien of [e.soloPos, e.contador]) {
       expect((await falla(fila(quien.authId, "select public.guardar_categoria_de_producto(null, 'X', 'XX', null, true) as r"))).code).toBe("42501")
       expect((await falla(fila(quien.authId, "select public.guardar_marca_de_producto(null, 'X', 'XX', true) as r"))).code).toBe("42501")
     }

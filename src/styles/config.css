@@ -401,24 +401,29 @@
   color: var(--text-muted);
 }
 
-/* Categorías y marcas (0062): prefijos y abreviaturas como código, y acciones en línea. */
-.config .celda-codigo {
+/* Categorías y marcas (0062), hoy en su ventana de Inventario (0068): prefijos y abreviaturas como código, y acciones en línea. */
+.config .celda-codigo,
+.categorias-y-marcas .celda-codigo {
   font-family: var(--font-mono);
   font-size: 12.5px;
   white-space: nowrap;
 }
 
-.config th.th-acciones {
+.config th.th-acciones,
+.categorias-y-marcas th.th-acciones {
   text-align: right;
 }
 
-.config .celda-acciones {
+/* En la ventana los botones van en un contenedor: la celda sigue siendo celda y las líneas de la tabla no se descuadran. */
+.config .celda-acciones,
+.categorias-y-marcas .acciones-en-linea {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
   justify-content: flex-end;
 }
 
-.config .tabla-compacta + form {
+.config .tabla-compacta + form,
+.categorias-y-marcas .tabla-compacta + form {
   margin-top: var(--space-4);
 }
