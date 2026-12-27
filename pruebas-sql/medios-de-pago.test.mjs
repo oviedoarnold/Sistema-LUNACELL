@@ -638,7 +638,7 @@ describe("el ISV de cada venta", () => {
     const e = await escenario()
 
     await db.query(
-      `update empresas set cai = 'A1B2C3', rango_desde = 1, rango_hasta = 1000, fecha_limite_emision = '2030-12-31' where id = $1`,
+      `update empresas set cai = 'A1B2C3', rango_desde = 1, rango_hasta = 1000, fecha_limite_emision = (now() at time zone 'America/Tegucigalpa')::date + 365 where id = $1`,
       [e.empresa]
     )
     await db.query("update ubicaciones set vende_sin_conexion = false, emite_fiscal = true where id = $1", [e.camion1])

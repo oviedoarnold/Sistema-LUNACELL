@@ -470,7 +470,7 @@ describe("Camión 01 factura el pedido", () => {
     const e = await escenario()
 
     await db.query(
-      `update empresas set cai = 'CAI-PRUEBA', rango_desde = 1, rango_hasta = 100, fecha_limite_emision = '2027-12-31',
+      `update empresas set cai = 'CAI-PRUEBA', rango_desde = 1, rango_hasta = 100, fecha_limite_emision = (now() at time zone 'America/Tegucigalpa')::date + 365,
          establecimiento = '000', punto_emision = '001', tipo_documento = '01' where id = $1`,
       [e.empresa]
     )

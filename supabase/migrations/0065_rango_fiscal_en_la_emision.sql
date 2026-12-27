@@ -35,6 +35,14 @@
 -- ya es el día siguiente en UTC. Se comprueba en el mismo lugar y bajo el
 -- mismo candado que el rango.
 --
+-- La factura fiscal del pedido consolidado fallaba siempre (42883) desde la
+-- 0061: facturar_consolidado corre con search_path vacío y numero_de_factura
+-- (0016) no fija el suyo y llamaba a solo_digitos sin esquema. Se recrea con
+-- la misma firma, el mismo resultado y los mismos permisos (create or
+-- replace los conserva), con public.solo_digitos y search_path vacío, así da
+-- lo mismo desde dónde se la llame. El POS y facturar_pedido no cambian: ya
+-- la llamaban con search_path = public.
+--
 -- Lo que NO cambia: la firma, el retorno, SECURITY INVOKER y el search_path
 -- de siguiente_correlativo(); los contadores interno y de cotización; el
 -- formato del número (numero_de_factura); quién decide si el documento es
@@ -64,6 +72,34 @@ as $$
          )::bigint
       then nullif(p_valor % 100000000, 0)
     else null
+  end
+$$;
+
+create or replace function public.numero_de_factura(
+  p_correlativo bigint,
+  p_cai text,
+  p_rango_hasta bigint,
+  p_fecha_limite date,
+  p_establecimiento text,
+  p_punto_emision text,
+  p_tipo_documento text
+)
+returns text
+language sql
+immutable
+set search_path = ''
+as $$
+  select case
+    when coalesce(btrim(coalesce(p_cai, '')), '') <> ''
+     and coalesce(p_rango_hasta, 0) > 0
+     and p_fecha_limite is not null
+    then
+      public.solo_digitos(p_establecimiento, 3, '000') || '-' ||
+      public.solo_digitos(p_punto_emision, 3, '001')   || '-' ||
+      public.solo_digitos(p_tipo_documento, 2, '01')   || '-' ||
+      lpad(greatest(coalesce(p_correlativo, 0), 0)::text, 8, '0')
+    else
+      'FAC-' || lpad(greatest(coalesce(p_correlativo, 0), 0)::text, 5, '0')
   end
 $$;
 

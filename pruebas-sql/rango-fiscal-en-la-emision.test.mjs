@@ -340,6 +340,40 @@ describe("lo que no cambia", () => {
     expect(await proximaFactura(esc.empresa)).toBe(778)
   })
 
+  /*
+    numero_de_factura se recrea para que funcione con search_path vacío (la
+    factura fiscal del consolidado). Mismo resultado, misma volatilidad y
+    mismos permisos que la de la 0016.
+  */
+  it("19. numero_de_factura da lo mismo, también con search_path vacío, y conserva sus permisos", async () => {
+    const llamadas = `
+      select public.numero_de_factura(777, 'CAI', 10100001500, '2027-04-30', '000', '001', '01') as fiscal,
+             public.numero_de_factura(7, 'A', 5000, '2027-04-30', 'X-2', '1', '1') as relleno,
+             public.numero_de_factura(8, '', 5000, '2027-04-30', '000', '001', '01') as sin_cai,
+             public.numero_de_factura(8, 'CAI', null, '2027-04-30', '000', '001', '01') as sin_rango`
+    const esperado = { fiscal: "000-001-01-00000777", relleno: "002-001-01-00000007", sin_cai: "FAC-00008", sin_rango: "FAC-00008" }
+
+    expect((await db.query(llamadas)).rows[0]).toEqual(esperado)
+
+    const c = await base.conectar()
+    try {
+      await c.query("set search_path = ''")
+      expect((await c.query(llamadas)).rows[0]).toEqual(esperado)
+    } finally {
+      await c.end()
+    }
+
+    const { rows } = await db.query(`
+      select p.provolatile as volatilidad, p.prosecdef as definer, p.proconfig as config,
+             pg_get_function_result(p.oid) as retorno,
+             has_function_privilege('anon', p.oid, 'execute') as anon,
+             has_function_privilege('authenticated', p.oid, 'execute') as authenticated
+        from pg_proc p
+       where p.oid = 'public.numero_de_factura(bigint, text, bigint, date, text, text, text)'::regprocedure`)
+
+    expect(rows[0]).toEqual({ volatilidad: "i", definer: false, config: ['search_path=""'], retorno: "text", anon: true, authenticated: true })
+  })
+
   it("14. conserva la firma, SECURITY INVOKER y los permisos de siguiente_correlativo", async () => {
     const { rows } = await db.query(`
       select p.prosecdef as definer, pg_get_function_result(p.oid) as retorno,

@@ -158,6 +158,76 @@ async function casoDelPropietario(e, { primaBodega = 500, primaStore = 300, form
 }
 
 describe("una factura para varios envíos", () => {
+  /*
+    0065: la factura fiscal del consolidado. Hasta la 0065 fallaba siempre con
+    42883: facturar_consolidado corre con search_path vacío y numero_de_factura
+    llamaba a solo_digitos sin esquema.
+  */
+  const conCaiVigente = (e, { proximo = 777, hasta = "0000010100001500" } = {}) =>
+    db.query(
+      `update empresas set cai = 'AAAAAA-BBBBBB-CCCCCC-DDDDDD-EEEEEE-00', rtn = '99999999999999',
+         establecimiento = '000', punto_emision = '001', tipo_documento = '01',
+         rango_desde = 10100000001, rango_hasta = $2::bigint,
+         fecha_limite_emision = (now() at time zone 'America/Tegucigalpa')::date + 365,
+         proximo_correlativo_factura = $3 where id = $1`,
+      [e.empresa, hasta, proximo]
+    )
+  const contadorFiscal = async (e) =>
+    num((await db.query("select proximo_correlativo_factura from empresas where id = $1", [e.empresa])).rows[0].proximo_correlativo_factura)
+  const dosEnvios = async (e) => {
+    const b = await entregar(e.enBodega, e, { items: itemsBodega(e), cobros: [efectivo(1300)] })
+    return enviar(e.enStore, e, { items: itemsStore(e), cobros: [efectivo(1200)], base: b.pedido_id })
+  }
+
+  it("0a. hacia una ubicación fiscal emite la 000-001-01-00000777 con su CAI, rango y fecha límite; refacturar no gasta otro número", async () => {
+    const e = await escenario({ emiteFiscal: true })
+    await conCaiVigente(e)
+    const s = await dosEnvios(e)
+
+    const f = await facturar(e.enRuta, s.consolidado_id)
+    const venta = await laVenta(f.venta_id)
+    const limite = (await db.query("select fecha_limite_emision::text as d from empresas where id = $1", [e.empresa])).rows[0].d
+
+    expect(f).toMatchObject({ estado: "facturado", ya_facturado: false })
+    expect(venta).toMatchObject({
+      numero_factura: "000-001-01-00000777",
+      es_fiscal: true,
+      cai_emision: "AAAAAA-BBBBBB-CCCCCC-DDDDDD-EEEEEE-00",
+    })
+    expect([num(venta.correlativo), num(venta.rango_desde_emision), num(venta.rango_hasta_emision)]).toEqual([777, 10100000001, 10100001500])
+    expect(venta.fecha_limite_emision_emision.toISOString().slice(0, 10)).toBe(limite)
+    expect(await contadorFiscal(e)).toBe(778)
+
+    const otraVez = await facturar(e.enRuta, s.consolidado_id)
+
+    expect(otraVez).toMatchObject({ venta_id: f.venta_id, ya_facturado: true })
+    expect(await contar(db, "ventas", "empresa_id = $1", [e.empresa])).toBe(1)
+    expect(await contadorFiscal(e)).toBe(778)
+  })
+
+  it("0b. fuera del rango rechaza con FS001 sin gastar número y el consolidado sigue abierto", async () => {
+    const e = await escenario({ emiteFiscal: true })
+    await conCaiVigente(e, { proximo: 1501 })
+    const s = await dosEnvios(e)
+
+    expect((await falla(facturar(e.enRuta, s.consolidado_id))).code).toBe("FS001")
+    expect(await contadorFiscal(e)).toBe(1501)
+    expect(await contar(db, "ventas", "empresa_id = $1", [e.empresa])).toBe(0)
+    expect((await elConsolidado(s.consolidado_id)).estado).toBe("abierto")
+  })
+
+  it("0c. hacia una ubicación no fiscal sigue saliendo un documento interno VTA-", async () => {
+    const e = await escenario()
+    await conCaiVigente(e)
+    const s = await dosEnvios(e)
+
+    const venta = await laVenta((await facturar(e.enRuta, s.consolidado_id)).venta_id)
+
+    expect(venta.es_fiscal).toBe(false)
+    expect(venta.numero_factura).toMatch(/^VTA-\d+$/)
+    expect(await contadorFiscal(e)).toBe(777)
+  })
+
   // 0065: con el CAI vencido el consolidado no se factura y sigue abierto.
   it("0. en un destino fiscal con el CAI vencido rechaza con FS002, sin gastar número ni dejar venta", async () => {
     const e = await escenario({ emiteFiscal: true })
