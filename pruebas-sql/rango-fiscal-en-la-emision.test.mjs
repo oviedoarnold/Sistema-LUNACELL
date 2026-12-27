@@ -40,21 +40,30 @@ const RANGO_HASTA = "0000010100001500"
   Una empresa con la numeración del caso real, una tienda fiscal, un camión
   interno y un vendedor por ubicación.
 */
-async function escenario({ proximo = 777, desde = RANGO_DESDE, hasta = RANGO_HASTA, punto = "001" } = {}) {
+// Datos ficticios: el repositorio es público y no lleva el CAI ni el RTN de la empresa.
+const CAI_FICTICIO = "AAAAAA-BBBBBB-CCCCCC-DDDDDD-EEEEEE-00"
+const RTN_FICTICIO = "99999999999999"
+
+/*
+  vigencia: días desde hoy (fecha de Honduras) hasta la fecha límite del
+  CAI. 0 es el día límite; -1, vencido desde ayer. Relativa a hoy para que
+  las pruebas no caduquen solas.
+*/
+async function escenario({ proximo = 777, desde = RANGO_DESDE, hasta = RANGO_HASTA, punto = "001", vigencia = 365 } = {}) {
   const admin = await crearEmpresa(db, "Empresa del rango fiscal")
   const { empresa } = admin
 
   await db.query(
     `update empresas
-        set cai = '4E4114-8C7D98-C8F9E0-63BE03-090927-02', rtn = '05019026325393',
+        set cai = $7, rtn = $8,
             establecimiento = '000', punto_emision = $5, tipo_documento = '01',
             rango_desde = $2::bigint, rango_hasta = $3::bigint,
-            fecha_limite_emision = '2027-04-30',
+            fecha_limite_emision = (now() at time zone 'America/Tegucigalpa')::date + $6::int,
             proximo_correlativo_factura = $4,
             proximo_correlativo_interno = 50,
             proximo_correlativo_cotizacion = 60
       where id = $1`,
-    [empresa, desde, hasta, proximo, punto]
+    [empresa, desde, hasta, proximo, punto, vigencia, CAI_FICTICIO, RTN_FICTICIO]
   )
 
   // La tienda emite factura fiscal; el camión, documento interno.
@@ -238,6 +247,63 @@ describe("dos ventas a la vez", () => {
     expect((await ventaDe(primera.venta_id)).numero_factura).toBe("000-001-01-00001500")
     expect(await proximaFactura(esc.empresa)).toBe(1501)
     expect(await ventasDe(esc.empresa)).toBe(1)
+  })
+})
+
+describe("con el CAI vencido no sale factura fiscal", () => {
+  it("15. el día de la fecha límite todavía se factura", async () => {
+    const esc = await escenario({ proximo: 777, vigencia: 0 })
+
+    const res = await vender(esc.vendedor.authId, esc.producto)
+
+    expect((await ventaDe(res.venta_id)).numero_factura).toBe("000-001-01-00000777")
+  })
+
+  it("16. desde el día siguiente se rechaza con FS002, sin gastar número ni dejar venta", async () => {
+    const esc = await escenario({ proximo: 777, vigencia: -1 })
+
+    const error = await fallo(vender(esc.vendedor.authId, esc.producto))
+
+    expect(error.code).toBe("FS002")
+    expect(error.message).toMatch(/venció/)
+    expect(await proximaFactura(esc.empresa)).toBe(777)
+    expect(await ventasDe(esc.empresa)).toBe(0)
+  })
+
+  /*
+    La fecha que cuenta es la de Honduras (UTC-6), no la del servidor. Se
+    prueba con instantes fijos para no depender de la hora a la que corra.
+  */
+  it("17. cuando en UTC ya es el día siguiente pero en Honduras sigue el día límite, se factura", async () => {
+    await db.query("set timezone = 'UTC'")
+
+    const { rows } = await db.query(`
+      select cai_vigente('2027-04-30', '2027-05-01 03:00:00+00') as noche_del_limite,
+             cai_vigente('2027-04-30', '2027-05-01 05:59:59+00') as ultimo_segundo,
+             cai_vigente('2027-04-30', '2027-05-01 06:00:00+00') as dia_siguiente,
+             cai_vigente('2027-04-30', '2027-04-30 06:00:00+00') as madrugada_del_limite,
+             cai_vigente(null, now()) as sin_fecha`)
+
+    await db.query("reset timezone")
+
+    expect(rows[0]).toEqual({
+      noche_del_limite: true,
+      ultimo_segundo: true,
+      dia_siguiente: false,
+      madrugada_del_limite: true,
+      sin_fecha: false,
+    })
+  })
+
+  it("18. el documento interno y la cotización siguen funcionando con el CAI vencido", async () => {
+    const esc = await escenario({ vigencia: -1 })
+
+    const res = await vender(esc.deCamion.authId, esc.producto)
+    const cotizacion = await consultarComo(db, esc.vendedor.authId, "select siguiente_correlativo('cotizacion') as n")
+
+    expect(await ventaDe(res.venta_id)).toMatchObject({ es_fiscal: false, correlativo: 50 })
+    expect(Number(cotizacion.rows[0].n)).toBe(60)
+    expect(await proximaFactura(esc.empresa)).toBe(777)
   })
 })
 

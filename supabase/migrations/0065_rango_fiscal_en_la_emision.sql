@@ -1,4 +1,4 @@
--- La factura fiscal solo sale dentro del rango autorizado (0065).
+-- La factura fiscal solo sale dentro del rango autorizado y con el CAI vigente (0065).
 --
 -- Hasta aquí ninguna parte del sistema impedía emitir fuera del rango del
 -- CAI. El motor decidía que un documento era fiscal mirando que hubiera
@@ -26,10 +26,19 @@
 -- pueden pasar las dos por el último número. Si el número queda fuera, la
 -- excepción deshace también el avance del contador: no queda hueco.
 --
+-- El CAI vencido. La base solo pedía que hubiera fecha límite y nunca la
+-- comparaba con el día: con el CAI vencido se seguía facturando. Ahora la
+-- factura fiscal se rechaza (FS002) desde el día siguiente a la fecha límite;
+-- el día límite todavía se factura. No se convierte en documento interno: es
+-- un rechazo. Cuenta la fecha de Honduras (America/Tegucigalpa), no la del
+-- servidor, que está en UTC: a las 7 de la noche del día límite en Honduras
+-- ya es el día siguiente en UTC. Se comprueba en el mismo lugar y bajo el
+-- mismo candado que el rango.
+--
 -- Lo que NO cambia: la firma, el retorno, SECURITY INVOKER y el search_path
 -- de siguiente_correlativo(); los contadores interno y de cotización; el
 -- formato del número (numero_de_factura); quién decide si el documento es
--- fiscal; ninguna factura emitida, ningún contador y ningún dato. No mueve
+-- fiscal (el CAI vencido no lo vuelve interno: lo rechaza); ninguna factura emitida, ningún contador y ningún dato. No mueve
 -- el contador: ponerlo en la factura que sigue es un ajuste aparte del
 -- dueño de la base. Idempotente.
 
@@ -58,6 +67,20 @@ as $$
   end
 $$;
 
+/*
+  Si la fecha límite cubre el momento dado, con la fecha de Honduras. Sin
+  fecha límite no hay CAI vigente. Recibe el momento para poder probarla con
+  instantes fijos; la emisión le pasa now().
+*/
+create or replace function public.cai_vigente(p_fecha_limite date, p_momento timestamptz)
+returns boolean
+language sql
+stable
+set search_path = ''
+as $$
+  select coalesce((p_momento at time zone 'America/Tegucigalpa')::date <= p_fecha_limite, false)
+$$;
+
 create or replace function public.siguiente_correlativo(p_tipo text)
 returns bigint
 language plpgsql
@@ -70,6 +93,7 @@ declare
   v_desde   bigint;
   v_hasta   bigint;
   v_rango_desde bigint;
+  v_limite  date;
 begin
   if p_tipo = 'cotizacion' then
     return siguiente_correlativo_de_cotizacion();
@@ -93,8 +117,15 @@ begin
       returning proximo_correlativo_factura - 1,
                 rango_desde,
                 public.correlativo_del_rango(rango_desde, establecimiento, punto_emision, tipo_documento),
-                public.correlativo_del_rango(rango_hasta, establecimiento, punto_emision, tipo_documento)
-      into v_numero, v_rango_desde, v_desde, v_hasta;
+                public.correlativo_del_rango(rango_hasta, establecimiento, punto_emision, tipo_documento),
+                fecha_limite_emision
+      into v_numero, v_rango_desde, v_desde, v_hasta, v_limite;
+
+    if not public.cai_vigente(v_limite, now()) then
+      raise exception 'El CAI venció el %. Tramita uno nuevo antes de emitir facturas fiscales',
+        coalesce(to_char(v_limite, 'DD/MM/YYYY'), 'sin fecha límite')
+        using errcode = 'FS002';
+    end if;
 
     -- Sin «desde» el rango empieza en el primer correlativo; con uno que
     -- no se puede leer, no hay rango.
@@ -135,6 +166,9 @@ $$;
 
 revoke execute on function public.correlativo_del_rango(bigint, text, text, text) from public, anon;
 grant execute on function public.correlativo_del_rango(bigint, text, text, text) to authenticated, service_role;
+
+revoke execute on function public.cai_vigente(date, timestamptz) from public, anon;
+grant execute on function public.cai_vigente(date, timestamptz) to authenticated, service_role;
 
 revoke execute on function public.siguiente_correlativo(text) from public, anon;
 grant execute on function public.siguiente_correlativo(text) to authenticated, service_role;

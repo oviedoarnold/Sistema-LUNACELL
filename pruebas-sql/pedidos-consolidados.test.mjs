@@ -158,6 +158,26 @@ async function casoDelPropietario(e, { primaBodega = 500, primaStore = 300, form
 }
 
 describe("una factura para varios envíos", () => {
+  // 0065: con el CAI vencido el consolidado no se factura y sigue abierto.
+  it("0. en un destino fiscal con el CAI vencido rechaza con FS002, sin gastar número ni dejar venta", async () => {
+    const e = await escenario({ emiteFiscal: true })
+
+    await db.query(
+      `update empresas set cai = 'CAI-PRUEBA', rango_desde = 1, rango_hasta = 100,
+         fecha_limite_emision = (now() at time zone 'America/Tegucigalpa')::date - 1,
+         proximo_correlativo_factura = 40 where id = $1`,
+      [e.empresa]
+    )
+
+    const b = await entregar(e.enBodega, e, { items: itemsBodega(e), cobros: [efectivo(1300)] })
+    const s = await enviar(e.enStore, e, { items: itemsStore(e), cobros: [efectivo(1200)], base: b.pedido_id })
+
+    expect((await falla(facturar(e.enRuta, s.consolidado_id))).code).toBe("FS002")
+    expect(num((await db.query("select proximo_correlativo_factura from empresas where id = $1", [e.empresa])).rows[0].proximo_correlativo_factura)).toBe(40)
+    expect(await contar(db, "ventas", "empresa_id = $1", [e.empresa])).toBe(0)
+    expect((await elConsolidado(s.consolidado_id)).estado).toBe("abierto")
+  })
+
   it("1. Bodega + Store → Ruta Gira 1: una factura de L 2,500, 800 cobrado y 1,700 pendiente; el inventario solo se mueve al entregar", async () => {
     const e = await escenario()
     const antes = await fotoInventario(e)
