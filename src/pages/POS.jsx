@@ -41,6 +41,7 @@ import { usePreciosDeCliente } from "../hooks/usePreciosDeCliente"
 import { totalesDe } from "../lib/sinConexion/venta"
 import { useClienteDelDocumento } from "../hooks/useClienteDelDocumento"
 import DocumentPreviewModal from "../components/documents/DocumentPreviewModal"
+import TicketDeFactura from "../components/documents/TicketDeFactura"
 import VentanaDeVenta from "../components/documents/VentanaDeVenta"
 import { avisoDelDocumento } from "../lib/nombreDelDocumento"
 import ComprobanteProvisional from "../components/sinConexion/ComprobanteProvisional"
@@ -78,6 +79,7 @@ import RegaliasDeLaVenta from "../components/pos/RegaliasDeLaVenta"
 import { useRegaliasDeLaVenta } from "../hooks/useRegaliasDeLaVenta"
 import { bloqueoDeRegalias } from "../utils/regalias"
 import { isFiscalConfigured } from "../utils/fiscal"
+import { leerPapel } from "../utils/papelDeFactura"
 
 const ISV_POR_OMISION = 15
 
@@ -528,13 +530,19 @@ function POS() {
 
     return producto ? Math.max(existenciaDe(producto) - vendido, 0) : 0
   }
+  /*
+    Si la base emitirá esta venta como factura fiscal: la ubicación emite factura y la
+    empresa tiene la numeración completa. Decide las regalías y el papel de la vista
+    previa; la base lo vuelve a decidir al guardar.
+  */
+  const ventaFiscal = Boolean(locations.find((u) => String(u.id) === String(ubicacionId))?.fiscal) && isFiscalConfigured(company?.fiscal)
   const regalias = useRegaliasDeLaVenta(disponibleParaRegalar)
   const llevaRegalias = regalias.renglones.length > 0
   const bloqueoRegalias = bloqueoDeRegalias({
     sinConexion: sinServidor,
     esPedido,
     clienteRegistrado: Boolean(selectedClient?.id),
-    ventaFiscal: Boolean(locations.find((u) => String(u.id) === String(ubicacionId))?.fiscal) && isFiscalConfigured(company?.fiscal),
+    ventaFiscal,
   })
 
   const validarRegalias = () => {
@@ -830,6 +838,9 @@ function POS() {
       name: company?.name || "",
       address: company?.address || "",
       phone: company?.phone || "",
+      // Razón social y correo (0066): el ticket de vista previa los muestra como el final.
+      razonSocial: company?.razonSocial || "",
+      correo: company?.correo || "",
       currency: company?.currency || "L",
       taxRate: tasaISV,
     },
@@ -952,12 +963,25 @@ function POS() {
     fechaVencimiento: paymentType === "credito" ? dueDate : null,
   })
 
+  /*
+    En una ubicación fiscal la vista previa sale en el papel que eligió este dispositivo
+    para la factura: el ancho del ticket, o null si eligió carta. Se lee al abrirla porque
+    se puede cambiar en la ventana de la factura guardada. Sin factura fiscal, carta.
+  */
+  const anchoDelTicketDeVistaPrevia = () => {
+    if (!ventaFiscal) return null
+
+    const papel = leerPapel()
+
+    return papel.formato === "ticket" ? papel.ancho : null
+  }
+
   const openPreview = () => {
     if (!validateSale()) return
 
     setPreviewMode("preview")
     setPreviewSale(
-      modoSinConexion ? { sinConexion: true, venta: buildVentaSinConexion() } : buildPreviewSale()
+      modoSinConexion ? { sinConexion: true, venta: buildVentaSinConexion() } : { ...buildPreviewSale(), ticket: anchoDelTicketDeVistaPrevia() }
     )
     setPreviewOpen(true)
   }
@@ -1986,8 +2010,10 @@ function POS() {
       />
 
       {/*
-        Antes de guardar todavía no se sabe si será factura: lo decide la base.
-        Por eso la vista previa no se llama «Factura» ni se puede exportar.
+        Antes de guardar la venta no tiene número: la ventana se llama «Vista previa» y
+        no se puede imprimir ni exportar. En una ubicación fiscal se ve el ticket del papel
+        de este dispositivo, sin CAI, rango ni número; si no, la carta. Sin conexión, el
+        comprobante provisional.
       */}
       <DocumentPreviewModal
         open={previewOpen && previewMode !== "saved" && !!previewSale}
@@ -1995,6 +2021,7 @@ function POS() {
         fileName="Vista-previa.pdf"
         printTitle="Vista previa"
         canExport={false}
+        ticket={Boolean(previewSale?.ticket)}
         onConfirm={confirmPreviewSale}
         confirmLabel={modoSinConexion ? "Guardar venta sin conexión" : "Generar factura"}
         confirmDisabled={mediosSinCuadrar}
@@ -2003,11 +2030,13 @@ function POS() {
           setPreviewSale(null)
         }}
       >
-        {previewSale?.sinConexion ? (
+        {previewSale?.sinConexion && (
           <ComprobanteProvisional venta={previewSale.venta} empresa={copiaLocal?.empresa} vistaPrevia />
-        ) : (
-          <InvoiceTemplate sale={previewSale} vistaPrevia />
         )}
+        {!previewSale?.sinConexion && previewSale?.ticket && (
+          <TicketDeFactura sale={{ ...previewSale, fiscal: { rtn: company?.fiscal?.rtn || "" } }} ancho={previewSale.ticket} vistaPrevia />
+        )}
+        {!previewSale?.sinConexion && !previewSale?.ticket && <InvoiceTemplate sale={previewSale} vistaPrevia />}
       </DocumentPreviewModal>
 
       <DocumentPreviewModal
