@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from "vitest"
+import { afterEach, describe, it, expect, vi } from "vitest"
 import { act, screen, fireEvent, waitFor, within, cleanup } from "@testing-library/react"
 import { MemoryRouter } from "react-router-dom"
 import Swal from "sweetalert2"
@@ -20,6 +20,7 @@ import {
   paso,
   quitarDelCarrito,
 } from "../test/carrito"
+import { CLAVE_DEL_PAPEL } from "../utils/papelDeFactura"
 import POS from "./POS"
 
 vi.mock("../lib/supabase", () => ({
@@ -1925,5 +1926,136 @@ describe("POS: existencias de la ubicación operativa", () => {
 
     await waitFor(() => expect(Swal.fire).toHaveBeenCalled())
     expect(Swal.fire.mock.calls[0][0].text).toMatch(/cemento gris solo tiene 0 unidades/i)
+  })
+})
+
+/*
+  La vista previa de Facturar sale en el papel en que se va a imprimir. En una ubicación
+  fiscal es el ticket del ancho elegido en este dispositivo (o la carta, si eligió carta),
+  marcado «VISTA PREVIA – SIN VALOR FISCAL», sin CAI, rango ni número. En una ubicación
+  sin numeración fiscal sigue la carta. Ver la vista previa no guarda nada ni gasta números.
+*/
+describe("POS: la vista previa sale en el papel en que se va a imprimir", () => {
+  const TIENDA_FISCAL = { ...BODEGA, fiscal: true }
+  const EMPRESA_CON_CONTACTO = { ...EMPRESA_PRUEBA, razon_social: "Comercial de Prueba S. de R.L.", correo: "ventas@prueba.test" }
+  const PAPELES = [
+    ["ticket de 80 mm", { formato: "ticket", ancho: 80 }],
+    ["ticket de 58 mm", { formato: "ticket", ancho: 58 }],
+  ]
+
+  afterEach(() => localStorage.removeItem(CLAVE_DEL_PAPEL))
+
+  const elegirPapel = (papel) => localStorage.setItem(CLAVE_DEL_PAPEL, JSON.stringify(papel))
+
+  const renderTienda = ({ fiscal = true } = {}) =>
+    renderPOS({ ubicaciones: [fiscal ? TIENDA_FISCAL : BODEGA], empresa: EMPRESA_CON_CONTACTO })
+
+  const prepararCobro = async (forma) => {
+    if (forma === "credito") {
+      fireEvent.click(screen.getByRole("button", { name: /crédito/i }))
+      fireEvent.focus(screen.getByPlaceholderText(/nombre/i))
+      fireEvent.click(screen.getByText("Ferremax"))
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0))
+      })
+    }
+
+    agregar("Martillo de uña")
+
+    if (forma === "contado") elegirEfectivo()
+    if (forma === "tarjeta") fireEvent.click(screen.getByRole("radio", { name: "Tarjeta" }))
+  }
+
+  const abrirVistaPrevia = async () => {
+    await waitFor(() => expect(screen.getByRole("button", { name: /vista previa/i })).toBeEnabled())
+    fireEvent.click(screen.getByRole("button", { name: /vista previa/i }))
+
+    return screen.findByRole("dialog", { name: /^vista previa$/i })
+  }
+
+  const filaDelTicket = (raiz, etiqueta) =>
+    Array.from(raiz.querySelectorAll(".tk-fila > span"))
+      .find((s) => s.textContent === etiqueta)
+      ?.parentElement.querySelector("b")?.textContent
+
+  const loQueSeImprime = (raiz) => ({
+    productos: Array.from(raiz.querySelectorAll(".tk-renglon")).map((r) => r.textContent),
+    isv: filaDelTicket(raiz, "ISV 15 %"),
+    total: filaDelTicket(raiz, "TOTAL L"),
+  })
+
+  for (const [nombrePapel, papel] of PAPELES) {
+    it.each(["contado", "credito", "tarjeta"])(`tienda fiscal, ${nombrePapel}, %s: ticket de vista previa sin CAI, rango ni número`, async (forma) => {
+      elegirPapel(papel)
+      const { falso } = await renderTienda()
+      const contadorAntes = falso.datos.empresas[0].proximo_correlativo_factura
+
+      await prepararCobro(forma)
+      const vista = await abrirVistaPrevia()
+      const raiz = vista.querySelector(".tk")
+
+      expect(raiz).not.toBeNull()
+      expect(raiz.dataset.anchoDePapel).toBe(String(papel.ancho))
+      expect(within(vista).getByText("VISTA PREVIA – SIN VALOR FISCAL")).toBeInTheDocument()
+      expect(raiz.querySelector(".tk-numero")).toHaveTextContent(/^VISTA PREVIA$/)
+      for (const texto of [EMPRESA_CON_CONTACTO.nombre, "Comercial de Prueba S. de R.L.", "ventas@prueba.test", `RTN: ${EMPRESA_PRUEBA.rtn}`]) {
+        expect(raiz).toHaveTextContent(texto)
+      }
+      expect(raiz.textContent).not.toContain(EMPRESA_PRUEBA.cai)
+      expect(raiz.textContent).not.toMatch(/rango autorizado|fecha límite de emisión|000-001-01-/i)
+      expect(filaDelTicket(raiz, "Condición")).toBe(forma === "credito" ? "CRÉDITO" : "CONTADO")
+
+      // No se imprime ni se descarga, y no guarda nada ni gasta números.
+      expect(within(vista).queryByRole("button", { name: /imprimir|descargar|pdf/i })).not.toBeInTheDocument()
+      expect(falso.datos.ventas).toHaveLength(0)
+      expect(falso.rpc.mock.calls.some(([n]) => /^registrar_venta/.test(n))).toBe(false)
+      expect(falso.datos.empresas[0].proximo_correlativo_factura).toBe(contadorAntes)
+    })
+  }
+
+  it("tienda fiscal con hoja carta elegida en este dispositivo: vista previa en carta", async () => {
+    elegirPapel({ formato: "carta" })
+    await renderTienda()
+    await prepararCobro("contado")
+
+    const vista = await abrirVistaPrevia()
+
+    expect(vista.querySelector(".tk")).toBeNull()
+    expect(within(vista).getAllByText("VISTA PREVIA").length).toBeGreaterThan(0)
+    expect(vista.textContent).not.toContain(EMPRESA_PRUEBA.cai)
+  })
+
+  it.each(PAPELES)("ubicación sin numeración fiscal con %s elegido: la vista previa sigue en carta", async (_, papel) => {
+    elegirPapel(papel)
+    await renderTienda({ fiscal: false })
+    await prepararCobro("tarjeta")
+
+    const vista = await abrirVistaPrevia()
+
+    expect(vista.querySelector(".tk")).toBeNull()
+    expect(within(vista).getAllByText("VISTA PREVIA").length).toBeGreaterThan(0)
+  })
+
+  it.each(["contado", "credito", "tarjeta"])("%s: productos, ISV y total de la vista previa son los de la factura guardada", async (forma) => {
+    elegirPapel({ formato: "ticket", ancho: 80 })
+    const { falso } = await renderTienda()
+    await prepararCobro(forma)
+
+    const vista = await abrirVistaPrevia()
+    const previa = loQueSeImprime(vista.querySelector(".tk"))
+
+    fireEvent.click(within(vista).getByRole("button", { name: /generar factura/i }))
+    await waitFor(() => expect(falso.datos.ventas).toHaveLength(1))
+    expect(falso.datos.ventas[0].es_fiscal).toBe(true)
+
+    const guardada = await waitFor(() => {
+      const ticket = document.querySelector(".tk")
+
+      expect(ticket?.querySelector(".tk-numero")).not.toHaveTextContent("VISTA PREVIA")
+      return ticket
+    })
+
+    expect(loQueSeImprime(guardada)).toEqual(previa)
+    expect(previa.total).toBe(forma === "tarjeta" ? "210.52" : "207.00")
   })
 })

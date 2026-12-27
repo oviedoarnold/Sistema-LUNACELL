@@ -30,7 +30,14 @@ import { useLogoEnUnaTinta } from "./logoEnUnaTinta"
 
   El orden sigue lo que pide una factura del SAR: emisor, CAI, número, fecha,
   cliente, productos, totales, pagos, rango autorizado y destino del ejemplar.
+
+  vistaPrevia: la venta todavía no se guardó (Facturar, en una ubicación
+  fiscal). Es el mismo ticket con la leyenda «VISTA PREVIA – SIN VALOR FISCAL»
+  arriba y «VISTA PREVIA» donde irá el número; no muestra el CAI, el rango, la
+  fecha límite ni el ejemplar, porque la base todavía no los asignó.
 */
+
+export const LEYENDA_DE_VISTA_PREVIA = "VISTA PREVIA – SIN VALOR FISCAL"
 
 // El símbolo del logo (la media luna con el teléfono): se lee pequeño y en una tinta.
 const LOGO = "/brand/lunacell-simbolo.png"
@@ -173,10 +180,30 @@ function Pagos({ sale, credito }) {
   )
 }
 
-function TicketDeFactura({ sale, ancho = 80, ejemplar = "original", leyenda = "" }) {
-  if (!sale?.fiscal) return null
+// El rango autorizado y la fecha límite de la emisión: solo en la factura guardada.
+function DatosDeLaAutorizacion({ fiscal }) {
+  return (
+    <>
+      <hr className="tk-sep" />
+      <Fila
+        etiqueta="Rango autorizado"
+        valor={
+          <>
+            <span className="tk-entero">{formatRangeNumber(fiscal.rangoDesde, fiscal)}</span> al{" "}
+            <span className="tk-entero">{formatRangeNumber(fiscal.rangoHasta, fiscal)}</span>
+          </>
+        }
+        largo
+      />
+      <Fila etiqueta="Fecha límite de emisión" valor={fechaDeTexto(fiscal.fechaLimiteEmision)} />
+    </>
+  )
+}
 
-  const fiscal = sale.fiscal
+function TicketDeFactura({ sale, ancho = 80, ejemplar = "original", leyenda = "", vistaPrevia = false }) {
+  if (!sale || (!sale.fiscal && !vistaPrevia)) return null
+
+  const fiscal = sale.fiscal || {}
   const empresa = sale.company || {}
   const medida = ANCHOS_DE_TICKET[ancho] || ANCHOS_DE_TICKET[80]
   const credito = formaDePagoDe(sale) === "credito"
@@ -190,17 +217,22 @@ function TicketDeFactura({ sale, ancho = 80, ejemplar = "original", leyenda = ""
     <div className="tk" style={{ "--tk-ancho": `${medida.imprimible}mm` }} data-ancho-de-papel={medida.papel}>
       <style>{ESTILOS_DEL_TICKET}</style>
 
+      {vistaPrevia && <p className="tk-leyenda">{LEYENDA_DE_VISTA_PREVIA}</p>}
       {leyenda && <p className="tk-leyenda">{leyenda}</p>}
 
       <Emisor empresa={empresa} fiscal={fiscal} />
 
       <hr className="tk-sep" />
-      <p className="tk-centro">CAI</p>
-      <p className="tk-cai">{fiscal.cai}</p>
-      <hr className="tk-sep" />
+      {!vistaPrevia && (
+        <>
+          <p className="tk-centro">CAI</p>
+          <p className="tk-cai">{fiscal.cai}</p>
+          <hr className="tk-sep" />
+        </>
+      )}
 
       <p className="tk-titulo">FACTURA</p>
-      <p className="tk-numero">{sale.invoiceNumber}</p>
+      <p className="tk-numero">{vistaPrevia ? "VISTA PREVIA" : sale.invoiceNumber}</p>
 
       {anulada && (
         <div className="tk-sello" role="note">
@@ -236,22 +268,11 @@ function TicketDeFactura({ sale, ancho = 80, ejemplar = "original", leyenda = ""
         </div>
       )}
 
-      <hr className="tk-sep" />
-      <Fila
-        etiqueta="Rango autorizado"
-        valor={
-          <>
-            <span className="tk-entero">{formatRangeNumber(fiscal.rangoDesde, fiscal)}</span> al{" "}
-            <span className="tk-entero">{formatRangeNumber(fiscal.rangoHasta, fiscal)}</span>
-          </>
-        }
-        largo
-      />
-      <Fila etiqueta="Fecha límite de emisión" valor={fechaDeTexto(fiscal.fechaLimiteEmision)} />
+      {!vistaPrevia && <DatosDeLaAutorizacion fiscal={fiscal} />}
 
       {credito && <p className="tk-firma">Recibí conforme: nombre y firma</p>}
 
-      <p className="tk-ejemplar">{EJEMPLARES[ejemplar] || EJEMPLARES.original}</p>
+      {!vistaPrevia && <p className="tk-ejemplar">{EJEMPLARES[ejemplar] || EJEMPLARES.original}</p>}
       <p className="tk-gracias">¡Gracias por su compra!</p>
     </div>
   )

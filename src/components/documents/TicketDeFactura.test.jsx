@@ -370,3 +370,52 @@ describe("TicketDeFactura: cada caso en 80 y en 58 mm", () => {
     })
   }
 })
+
+/*
+  Vista previa en una ubicación fiscal: el vendedor ve el mismo ticket que va a salir,
+  pero antes de guardar no hay número ni CAI asignados. Lleva la leyenda arriba, dice
+  «VISTA PREVIA» donde irá el número y no muestra el CAI, el rango ni la fecha límite.
+*/
+describe("TicketDeFactura: vista previa antes de guardar", () => {
+  // La venta que arma el punto de venta antes de guardar: sin CAI, rango ni número.
+  const ventaSinGuardar = () => ({
+    ...facturaDePrueba(),
+    invoiceNumber: "VISTA PREVIA",
+    fiscal: { rtn: EMPRESA_FICTICIA.fiscal.rtn },
+  })
+
+  for (const ancho of [80, 58]) {
+    it(`${ancho} mm: leyenda arriba, «VISTA PREVIA» en el número y sin CAI, rango ni fecha límite`, () => {
+      const raiz = ticket(ventaSinGuardar(), { ancho, vistaPrevia: true })
+      const texto = raiz.textContent
+
+      expect(raiz.dataset.anchoDePapel).toBe(String(ancho))
+      expect(raiz.firstElementChild.nextElementSibling).toHaveTextContent("VISTA PREVIA – SIN VALOR FISCAL")
+      expect(raiz.querySelector(".tk-numero")).toHaveTextContent(/^VISTA PREVIA$/)
+      expect(raiz.querySelector(".tk-cai")).toBeNull()
+      expect(texto).not.toContain(EMPRESA_FICTICIA.fiscal.cai)
+      expect(texto).not.toMatch(/rango autorizado|fecha límite de emisión|000-001-01-/i)
+      expect(texto).not.toMatch(/ORIGINAL: CLIENTE|COPIA: EMISOR/)
+    })
+  }
+
+  it("lleva el mismo emisor que el ticket final: razón social, RTN y correo", () => {
+    const texto = ticket(ventaSinGuardar(), { vistaPrevia: true }).textContent
+
+    for (const t of ["Tienda de Prueba", "Comercial Ficticia S. de R.L.", "RTN: 00000000000000", "ventas@ejemplo.test"]) {
+      expect(texto).toContain(t)
+    }
+  })
+
+  it("aun si le llegara un CAI o un número, la vista previa no los muestra", () => {
+    const raiz = ticket(facturaDePrueba(), { vistaPrevia: true })
+
+    expect(raiz.textContent).not.toContain(EMPRESA_FICTICIA.fiscal.cai)
+    expect(raiz.textContent).not.toContain("000-001-01-00000777")
+    expect(raiz.querySelector(".tk-numero")).toHaveTextContent(/^VISTA PREVIA$/)
+  })
+
+  it("sin vista previa, una venta sin datos fiscales sigue sin ticket", () => {
+    expect(render(<TicketDeFactura sale={documentoInternoDePrueba()} />).container.querySelector(".tk")).toBeNull()
+  })
+})
