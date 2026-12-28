@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest"
 
 import {
+  lineaDeCotizacion,
   VIGENTE,
   POR_VENCER,
   VENCIDA,
@@ -285,5 +286,50 @@ describe("findUnavailableItems", () => {
       reason: "stock-insuficiente",
       available: 1,
     })
+  })
+})
+
+/*
+  Cotizaciones en la ubicación cuyos precios incluyen el ISV (0069): el mismo cálculo
+  que la venta, el renglón con el precio sin ISV y el final guardado para facturarla.
+*/
+describe("cotización con el ISV incluido en el precio", () => {
+  const carrito = [
+    { id: "p1", code: "A-1", name: "Audífonos", price: 299, quantity: 1 },
+    { id: "p2", code: "C-1", name: "Cargador", price: 100, quantity: 3 },
+  ]
+
+  it("los totales salen del precio final: gravado + ISV = total", () => {
+    expect(calculateQuoteTotals(carrito, { includeTax: true, taxRate: 15, pricesIncludeTax: true })).toEqual({
+      subtotal: 520.88,
+      tax: 78.12,
+      taxRate: 15,
+      total: 599,
+    })
+  })
+
+  it("sin la propiedad, el ISV se suma encima como siempre", () => {
+    expect(calculateQuoteTotals(carrito, { includeTax: true, taxRate: 15 })).toMatchObject({ subtotal: 599, total: 688.85 })
+  })
+
+  it("el renglón muestra el precio sin ISV y guarda el final", () => {
+    expect(lineaDeCotizacion(carrito[1], 15)).toMatchObject({ price: 86.96, subtotal: 260.88, finalPrice: 100, quantity: 3 })
+    expect(lineaDeCotizacion(carrito[1])).toEqual({
+      productId: "p2",
+      id: "p2",
+      code: "C-1",
+      name: "Cargador",
+      category: "",
+      price: 100,
+      qty: 3,
+      quantity: 3,
+      subtotal: 300,
+    })
+  })
+
+  it("al facturarla, vuelve al carrito el precio final", () => {
+    const cotizacion = { items: [lineaDeCotizacion(carrito[0], 15), lineaDeCotizacion(carrito[1])] }
+
+    expect(convertQuoteToCartLines(cotizacion).map((l) => l.price)).toEqual([299, 100])
   })
 })

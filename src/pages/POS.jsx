@@ -39,6 +39,7 @@ import {
 import { tipoDeUbicacion } from "../lib/api/ubicaciones"
 import { usePreciosDeCliente } from "../hooks/usePreciosDeCliente"
 import { totalesDe } from "../lib/sinConexion/venta"
+import { precioSinIsv, totalesConIsvIncluido } from "../utils/isvIncluido"
 import { useClienteDelDocumento } from "../hooks/useClienteDelDocumento"
 import DocumentPreviewModal from "../components/documents/DocumentPreviewModal"
 import TicketDeFactura from "../components/documents/TicketDeFactura"
@@ -252,10 +253,26 @@ function POS() {
 
   const tipoDeMiUbicacion = modoSinConexion ? copiaLocal?.ubicacion?.tipo : tipoEnLinea
   const tipoPendiente = !modoSinConexion && Boolean(ubicacionId) && tipoEnLinea === undefined
+  /*
+    Los precios incluyen el ISV (0069) donde lo decidió el administrador: en la
+    ubicación fiscal que factura (la propia, o el destino del pedido). Ahí el ISV
+    se saca del precio, y la venta siempre lo lleva. Sin conexión no aplica: una
+    ubicación fiscal no vende sin conexión.
+  */
+  const ubicacionQueFactura = esPedido ? destino : locations.find((u) => String(u.id) === String(ubicacionId))
+  const isvIncluido = !modoSinConexion && Boolean(ubicacionQueFactura?.pricesIncludeTax) && tasaDeLaEmpresa > 0
   // En un pedido manda el destino: si factura con numeración fiscal, lleva ISV siempre.
-  const isvFijo = Boolean(destino?.fiscal)
-  const conIsv = esPedido ? isvFijo || (isvElegido ?? destino?.type === "tienda") : isvElegido ?? tipoDeMiUbicacion === "tienda"
+  const isvFijo = esPedido ? Boolean(destino?.fiscal) : isvIncluido
+  const conIsv = isvFijo || (esPedido ? isvElegido ?? destino?.type === "tienda" : isvElegido ?? tipoDeMiUbicacion === "tienda")
+  /*
+    En la ubicación fiscal el total que vio el vendedor viaja con la venta: si la
+    propiedad cambió con el carrito abierto, la base lo rechaza en vez de cobrar otro.
+  */
+  const mandaTotalVisto = !modoSinConexion && Boolean(ubicacionQueFactura?.fiscal)
   const tasaISV = conIsv ? tasaDeLaEmpresa : 0
+  let tituloDeLaCasillaIsv
+  if (isvIncluido) tituloDeLaCasillaIsv = "En esta ubicación los precios ya incluyen el ISV: la venta siempre lo lleva"
+  else if (isvFijo) tituloDeLaCasillaIsv = "La ubicación que factura emite facturas fiscales: lleva ISV"
 
   /*
     Identifica al intento de cobro, no al clic. Se conserva mientras la
@@ -630,11 +647,10 @@ function POS() {
     total,
   } = useMemo(
     () =>
-      calculateCartTotals(
-        cart,
-        tasaISV
-      ),
-    [cart, tasaISV]
+      isvIncluido
+        ? totalesConIsvIncluido(cart.map((item) => ({ precio: item.price, cantidad: item.quantity })), tasaISV)
+        : calculateCartTotals(cart, tasaISV),
+    [cart, tasaISV, isvIncluido]
   )
 
   /*
@@ -643,8 +659,11 @@ function POS() {
     cargó el catálogo, el servidor lo rechaza en vez de cobrar otro importe.
   */
   const totalACobrar = useMemo(
-    () => totalesDe(cart.map((item) => ({ precio_unitario: item.price, cantidad: item.quantity })), tasaISV).total,
-    [cart, tasaISV]
+    () =>
+      isvIncluido
+        ? total
+        : totalesDe(cart.map((item) => ({ precio_unitario: item.price, cantidad: item.quantity })), tasaISV).total,
+    [cart, tasaISV, isvIncluido, total]
   )
 
   /*
@@ -867,16 +886,19 @@ function POS() {
       selectedClient?.rtn ||
       "",
 
-    items: cart.map((item) => ({
-      productId: item.id,
-      code: item.code,
-      name: item.name,
-      qty: item.quantity,
-      price: item.price,
-      subtotal:
-        item.price *
-        item.quantity,
-    })),
+    // Con el ISV incluido, cada línea muestra el precio sin ISV, como la factura que guardará la base.
+    items: cart.map((item) => {
+      const price = isvIncluido ? precioSinIsv(item.price, tasaISV) : item.price
+
+      return {
+        productId: item.id,
+        code: item.code,
+        name: item.name,
+        qty: item.quantity,
+        price,
+        subtotal: isvIncluido ? Math.round(price * 100 * item.quantity) / 100 : price * item.quantity,
+      }
+    }),
 
     subtotal,
     tax,
@@ -936,6 +958,7 @@ function POS() {
     note: "",
     cobros: cobrosDeLaVenta(),
     conIsv,
+    ...(mandaTotalVisto ? { totalVisto: totalACobrar } : {}),
     regalias: llevaRegalias ? regalias.paraEnviar() : [],
     motivoRegalia: regalias.motivo,
     detalleMotivoRegalia: regalias.detalle.trim(),
@@ -1144,6 +1167,7 @@ function POS() {
       formaPago: paymentType,
       cobros: cobrosDeLaVenta(),
       conIsv,
+      ...(mandaTotalVisto ? { totalVisto: totalACobrar } : {}),
       fechaVencimiento: dueDate,
       rtn: buyerRTN.trim() || selectedClient?.rtn || "",
       consolidadoId: eleccionDelEnvio.tipo === "consolidado" ? eleccionDelEnvio.id : null,
@@ -1190,6 +1214,13 @@ function POS() {
         if (error?.motivo === "porcentaje-cambiado") {
           await Promise.all([refrescarEmpresa?.(), refrescarUbicaciones?.()]).catch(() => {})
           Swal.fire({ icon: "warning", title: "El porcentaje adicional cambió", text: `${error.message} El total ya muestra el porcentaje vigente.` })
+
+          return null
+        }
+
+        if (error?.motivo === "total-cambiado") {
+          await Promise.resolve(refrescarUbicaciones?.()).catch(() => {})
+          Swal.fire({ icon: "warning", title: "El total cambió", text: `${error.message} El carrito ya muestra el total vigente.` })
 
           return null
         }
@@ -1241,6 +1272,22 @@ function POS() {
         void sinConexion.comprobarConexion()
         return await guardarSinConexion({ claveEnLinea: claveDeVenta })
       }
+
+      return null
+    }
+
+    /*
+      0069: los precios de la ubicación pasaron a incluir el ISV, o dejaron de incluirlo,
+      con el carrito abierto. Se lee la ubicación otra vez y el total se recalcula.
+    */
+    if (error?.motivo === "total-cambiado" || error?.motivo === "actualizar-aplicacion") {
+      await Promise.resolve(refrescarUbicaciones?.()).catch(() => {})
+
+      Swal.fire({
+        icon: "warning",
+        title: "El total cambió",
+        text: `${error.message} El carrito ya muestra el total vigente.`,
+      })
 
       return null
     }
@@ -1889,8 +1936,8 @@ function POS() {
                     <input
                       type="checkbox"
                       checked={conIsv}
-                      disabled={esPedido && isvFijo}
-                      title={esPedido && isvFijo ? "La ubicación que factura emite facturas fiscales: lleva ISV" : undefined}
+                      disabled={isvFijo}
+                      title={tituloDeLaCasillaIsv}
                       onChange={(event) => setIsvElegido(event.target.checked)}
                     />
                     ISV ({tasaDeLaEmpresa}%)

@@ -43,9 +43,11 @@ const segundos = (a, b) => Math.abs(new Date(a).getTime() - new Date(b).getTime(
 
 describe("compatibilidad con la venta en línea", () => {
   // La 0042 solo le cambia de dónde sale el precio: lo comprueba precios-por-cliente-migracion.test.mjs.
-  it("1. registrar_venta_ubicacion queda idéntica a la de la 0042", async () => {
+  // La 0069 le cambia el nombre a registrar_venta_en_ubicacion, sin tocar el texto, y la de
+  // siempre la envuelve: lo comprueba isv-incluido-migracion.test.mjs.
+  it("1. la lógica de registrar_venta_ubicacion queda idéntica a la de la 0042", async () => {
     const r = await db.query(
-      "select md5(replace(prosrc, chr(13), '')) as m from pg_proc where oid = 'public.registrar_venta_ubicacion'::regproc"
+      "select md5(replace(prosrc, chr(13), '')) as m from pg_proc where oid = 'public.registrar_venta_en_ubicacion'::regproc"
     )
 
     expect(r.rows[0].m).toBe("a79faa64fc6ca1f9d2598bb428ef4738")
