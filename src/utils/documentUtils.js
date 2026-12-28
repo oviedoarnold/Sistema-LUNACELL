@@ -436,9 +436,9 @@ export async function printDocumentOnePage(
 /*
   EL TICKET (factura fiscal en impresora térmica)
 
-  No se imprime una imagen: la ventana de impresión recibe el HTML del
-  ticket, con sus estilos dentro (ESTILOS_DEL_TICKET) y sus imágenes como
-  datos, así que el texto sale nítido y funciona sin conexión. La página
+  No se imprime una imagen: la impresión recibe el HTML del ticket, con
+  sus estilos dentro (ESTILOS_DEL_TICKET) y sus imágenes como datos, así
+  que el texto sale nítido y funciona sin conexión. La página
   mide de ancho el área imprimible (72 mm en papel de 80, 48 en papel de 58)
   y de alto lo que el ticket: un ticket largo es una tira larga, nunca una
   hoja con la letra reducida. El controlador de la impresora empieza a contar
@@ -498,36 +498,147 @@ function esperarImagenes(documento) {
   return Promise.all(pendientes)
 }
 
-export async function imprimirTicket(element, title = "Factura") {
-  const ticket = ticketDentroDe(element)
+/*
+  IMPRIMIR EL TICKET SIN ABRIR OTRA VENTANA
 
-  if (!ticket) {
-    throw new Error("No se encontró el documento para imprimir.")
+  El ticket se arma en un marco oculto dentro de la misma página y se imprime
+  ese marco: sale solo el cuadro de impresión del navegador (o nada, con Chrome
+  en --kiosk-printing). El documento es el mismo que recibía la ventana de
+  antes: htmlDelTicket, con la página del alto del ticket.
+
+  - El marco está fuera de la vista, no con display: none, para que el ticket
+    tenga medidas.
+  - Se quita cuando el navegador avisa que terminó o que se canceló
+    (afterprint). En los navegadores de escritorio print() no vuelve hasta que
+    se cierra el cuadro; si alguno vuelve antes, el marco espera el aviso, y si
+    el aviso no llega se quita al minuto.
+  - El nombre del trabajo es el título de la página: mientras se imprime es el
+    de la factura y al terminar vuelve a ser el de antes.
+  - Mientras una impresión está en curso, otro clic no saca otro ejemplar.
+
+  Respaldo: en el teléfono, y si el navegador no puede imprimir el marco, se
+  usa la ventana de antes. Solo cuando print() del marco falló, así que nunca
+  se imprime dos veces.
+*/
+const ESPERA_DEL_AVISO_MS = 60_000
+const MARCA_DEL_MARCO = "data-impresion-del-ticket"
+
+let impresionEnCurso = null
+
+// En el teléfono un marco puede imprimir la página entera en vez del ticket.
+const esTelefono = () => {
+  const agente = globalThis.navigator?.userAgent || ""
+  return Boolean(globalThis.navigator?.userAgentData?.mobile)
+    || /Android|iPhone|iPad|iPod|Mobile/i.test(agente)
+    || (/Macintosh/.test(agente) && globalThis.navigator?.maxTouchPoints > 1)
+}
+
+const medirLaPagina = (documento, anchoDelPapel) => {
+  const impreso = documento.querySelector(".tk")
+  const alto = altoDeLaPagina(impreso?.getBoundingClientRect().height || 0)
+  const regla = documento.getElementById("pagina-del-ticket")
+  if (regla) regla.textContent = reglaDePagina(medidaDelPapel(anchoDelPapel).imprimible, alto)
+}
+
+const esperarUnMomento = () => new Promise((listo) => globalThis.setTimeout(listo, 250))
+
+function quitarMarcos() {
+  for (const marco of document.querySelectorAll(`iframe[${MARCA_DEL_MARCO}]`)) marco.remove()
+}
+
+async function prepararMarco(html, anchoDelPapel) {
+  quitarMarcos()
+
+  const marco = document.createElement("iframe")
+  marco.setAttribute(MARCA_DEL_MARCO, "")
+  marco.setAttribute("aria-hidden", "true")
+  marco.tabIndex = -1
+  marco.title = "Impresión del ticket"
+  Object.assign(marco.style, {
+    position: "fixed",
+    top: "0",
+    left: "-10000px",
+    width: `${medidaDelPapel(anchoDelPapel).imprimible}mm`,
+    height: "297mm",
+    border: "0",
+    pointerEvents: "none",
+  })
+  document.body.appendChild(marco)
+
+  const documento = marco.contentDocument
+  if (!documento || !marco.contentWindow) {
+    marco.remove()
+    throw new Error("El navegador no preparó el marco de impresión.")
   }
 
-  const printWindow = window.open("", "_blank", "width=420,height=850")
+  documento.open()
+  documento.write(html)
+  documento.close()
 
+  await esperarImagenes(documento)
+  medirLaPagina(documento, anchoDelPapel)
+  await esperarUnMomento()
+
+  return marco
+}
+
+// Imprime el marco y espera a que el navegador termine. Si print() falla, no se imprimió nada.
+function imprimirElMarco(marco, title) {
+  const ventana = marco.contentWindow
+  const tituloAnterior = document.title
+  document.title = title
+
+  return new Promise((listo, fallo) => {
+    let reserva = null
+    let terminado = false
+
+    const terminar = (error) => {
+      if (terminado) return
+      terminado = true
+      globalThis.clearTimeout(reserva)
+      ventana.removeEventListener("afterprint", alTerminar)
+      // Un instante después: el aviso puede llegar mientras print() todavía no vuelve.
+      globalThis.setTimeout(() => {
+        marco.remove()
+        document.title = tituloAnterior
+        if (error) fallo(error)
+        else listo()
+      }, 0)
+    }
+    const alTerminar = () => terminar()
+
+    ventana.addEventListener("afterprint", alTerminar)
+
+    try {
+      ventana.focus()
+      ventana.print()
+    } catch (error) {
+      terminar(error)
+      return
+    }
+
+    if (!terminado) reserva = globalThis.setTimeout(alTerminar, ESPERA_DEL_AVISO_MS)
+  })
+}
+
+const MENSAJE_SIN_IMPRESION =
+  "El navegador no pudo imprimir el ticket. Permite ventanas emergentes para este sitio o usa «Descargar PDF»."
+
+// La ventana se abre en el momento del clic: abrirla después de esperar la expone al bloqueo de ventanas.
+const abrirVentana = () => globalThis.open("", "_blank", "width=420,height=850")
+
+async function imprimirEnVentana(printWindow, html, anchoDelPapel) {
   if (!printWindow) {
-    throw new Error("El navegador bloqueó la ventana de impresión. Permite ventanas emergentes para este sitio.")
+    throw new Error(MENSAJE_SIN_IMPRESION)
   }
 
   try {
-    const copia = ticket.cloneNode(true)
-    await Promise.all(incrustarImagenesPropias(copia, globalThis.document))
-
-    const anchoDelPapel = anchoDelPapelDe(ticket)
-
     printWindow.document.open()
-    printWindow.document.write(htmlDelTicket({ cuerpo: copia.outerHTML, titulo: title, anchoDelPapel }))
+    printWindow.document.write(html)
     printWindow.document.close()
 
     await esperarImagenes(printWindow.document)
-
-    // Con todo dibujado se mide el ticket y la página toma su alto.
-    const impreso = printWindow.document.querySelector(".tk")
-    const alto = altoDeLaPagina(impreso?.getBoundingClientRect().height || 0)
-    const regla = printWindow.document.getElementById("pagina-del-ticket")
-    if (regla) regla.textContent = reglaDePagina(medidaDelPapel(anchoDelPapel).imprimible, alto)
+    medirLaPagina(printWindow.document, anchoDelPapel)
 
     window.setTimeout(() => {
       printWindow.focus()
@@ -537,6 +648,44 @@ export async function imprimirTicket(element, title = "Factura") {
     printWindow.close()
     throw error
   }
+}
+
+async function imprimirUnaVez(element, title) {
+  const ticket = ticketDentroDe(element)
+
+  if (!ticket) {
+    throw new Error("No se encontró el documento para imprimir.")
+  }
+
+  const enTelefono = esTelefono()
+  const ventana = enTelefono ? abrirVentana() : null
+
+  const copia = ticket.cloneNode(true)
+  await Promise.all(incrustarImagenesPropias(copia, globalThis.document))
+
+  const anchoDelPapel = anchoDelPapelDe(ticket)
+  const html = htmlDelTicket({ cuerpo: copia.outerHTML, titulo: title, anchoDelPapel })
+
+  if (enTelefono) return imprimirEnVentana(ventana, html, anchoDelPapel)
+
+  try {
+    const marco = await prepararMarco(html, anchoDelPapel)
+    await imprimirElMarco(marco, title)
+  } catch (error) {
+    quitarMarcos()
+    console.warn("No se pudo imprimir desde el marco; se usa la ventana de impresión.", error)
+    await imprimirEnVentana(abrirVentana(), html, anchoDelPapel)
+  }
+}
+
+export function imprimirTicket(element, title = "Factura") {
+  if (!impresionEnCurso) {
+    impresionEnCurso = imprimirUnaVez(element, title).finally(() => {
+      impresionEnCurso = null
+    })
+  }
+
+  return impresionEnCurso
 }
 
 /*

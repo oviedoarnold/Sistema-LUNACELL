@@ -63,6 +63,24 @@ describe("VentanaDeVenta: factura fiscal", () => {
     expect(supabase.from).not.toHaveBeenCalled()
   })
 
+  it("un clic imprime un solo ejemplar: mientras se prepara el botón queda desactivado", async () => {
+    let terminar
+    impresion.imprimirTicket.mockImplementationOnce(() => new Promise((listo) => { terminar = listo }))
+    abrir(facturaDePrueba())
+    const boton = screen.getByRole("button", { name: /imprimir/i })
+
+    fireEvent.click(boton)
+    fireEvent.click(boton)
+    fireEvent.click(screen.getByRole("button", { name: /preparando/i }))
+
+    expect(impresion.imprimirTicket).toHaveBeenCalledTimes(1)
+    expect(screen.getByRole("button", { name: /preparando/i })).toBeDisabled()
+
+    terminar()
+    await waitFor(() => expect(screen.getByRole("button", { name: /imprimir/i })).toBeEnabled())
+    expect(impresion.imprimirTicket).toHaveBeenCalledTimes(1)
+  })
+
   it("junto a Papel avisa cómo imprimir el ticket, fuera del documento", () => {
     abrir(facturaDePrueba())
 
