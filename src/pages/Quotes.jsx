@@ -42,6 +42,7 @@ import { filterProductsBySearchText } from "../utils/cart"
 import { useNavigate } from "react-router-dom"
 
 import {
+  lineaDeCotizacion,
   buildSaleDraftFromQuote,
   findUnavailableItems,
   calculateQuoteTotals,
@@ -112,7 +113,7 @@ function Quotes() {
     El contador consulta las cotizaciones guardadas: sin armar una nueva,
     facturarla ni eliminarla (0036).
   */
-  const { soloLectura } = useAuth()
+  const { soloLectura, user } = useAuth()
 
   const [guardandoCotizacion, setGuardandoCotizacion] = useState(false)
 
@@ -212,6 +213,15 @@ function Quotes() {
     [quotes, historySearch]
   )
 
+  /*
+    0069: la cotización es de la ubicación de quien la hace. Si ahí los precios ya
+    incluyen el ISV, el ISV se saca del precio, como en la venta, y siempre lo lleva.
+  */
+  const isvIncluido =
+    taxRate > 0 &&
+    Boolean(locations.find((u) => String(u.id) === String(user?.locationId))?.pricesIncludeTax)
+  const conIsv = includeTax || isvIncluido
+
   const {
     subtotal,
     tax,
@@ -219,10 +229,11 @@ function Quotes() {
   } = useMemo(
     () =>
       calculateQuoteTotals(cart, {
-        includeTax,
+        includeTax: conIsv,
         taxRate,
+        pricesIncludeTax: isvIncluido,
       }),
-    [cart, includeTax, taxRate]
+    [cart, conIsv, taxRate, isvIncluido]
   )
 
   const buildQuote = () => {
@@ -257,49 +268,13 @@ function Quotes() {
       notes:
         notes.trim(),
 
-      includeTax,
+      includeTax: conIsv,
 
       taxRate,
 
       items: cart.map(
         // Una línea de carrito lleva `id`, nunca `productId`.
-        (item) => ({
-          productId:
-            item.id,
-
-          id:
-            item.id,
-
-          code:
-            item.code || "",
-
-          name:
-            item.name,
-
-          category:
-            item.category ||
-            "",
-
-          price: Number(
-            item.price || 0
-          ),
-
-          qty: Number(
-            item.quantity || 0
-          ),
-
-          quantity: Number(
-            item.quantity || 0
-          ),
-
-          subtotal:
-            Number(
-              item.price || 0
-            ) *
-            Number(
-              item.quantity || 0
-            ),
-        })
+        (item) => lineaDeCotizacion(item, isvIncluido ? taxRate : null)
       ),
 
       subtotal,
@@ -792,9 +767,9 @@ function Quotes() {
               <label className="quotes-casilla">
                 <input
                   type="checkbox"
-                  checked={
-                    includeTax
-                  }
+                  checked={conIsv}
+                  disabled={isvIncluido}
+                  title={isvIncluido ? "En esta ubicación los precios ya incluyen el ISV" : undefined}
                   onChange={(
                     event
                   ) =>
@@ -915,7 +890,7 @@ function Quotes() {
                 </span>
               </div>
 
-              {includeTax && (
+              {conIsv && (
                 <div className="totals-row">
                   <span>
                     ISV (

@@ -233,7 +233,7 @@ describe("el flujo autorizado", () => {
     const { rows } = await db.query(`
       select has_function_privilege('authenticated', 'public.aplicar_precios_negociados(uuid, jsonb, boolean, timestamptz)', 'execute') as aplicar,
              has_function_privilege('authenticated', 'public.negociacion_distinta(uuid, jsonb)', 'execute') as distinta,
-             has_function_privilege('anon', 'public.registrar_venta_con_medios(jsonb, text, jsonb, uuid, text, text, date, text, text, boolean)', 'execute') as anon`)
+             has_function_privilege('anon', 'public.registrar_venta_con_medios(jsonb, text, jsonb, uuid, text, text, date, text, text, boolean, numeric)', 'execute') as anon`)
 
     expect(rows[0]).toEqual({ aplicar: false, distinta: false, anon: false })
   })

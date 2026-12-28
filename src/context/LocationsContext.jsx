@@ -9,6 +9,7 @@ import {
   actualizarUbicacion,
   cambiarEstadoUbicacion,
   configurarCargoDeUbicacion,
+  configurarIsvIncluidoDeUbicacion,
 } from "../lib/api/ubicaciones"
 
 /*
@@ -103,6 +104,15 @@ function LocationsProvider({ children }) {
     [refrescar]
   )
 
+  // Si los precios de la ubicación fiscal incluyen el ISV (0069): solo un administrador.
+  const cambiarIsvIncluidoDeUbicacion = useCallback(
+    async (id, incluye) => {
+      await configurarIsvIncluidoDeUbicacion(id, incluye)
+      await refrescar()
+    },
+    [refrescar]
+  )
+
   const obtenerUbicacionPorId = useCallback(
     (id) => locations.find((u) => String(u.id) === String(id)) || null,
     [locations]
@@ -129,6 +139,7 @@ function LocationsProvider({ children }) {
       editarUbicacion,
       cambiarEstado,
       cambiarCargoDeUbicacion,
+      cambiarIsvIncluidoDeUbicacion,
       obtenerUbicacionPorId,
       refrescar,
     }),
@@ -141,6 +152,7 @@ function LocationsProvider({ children }) {
       editarUbicacion,
       cambiarEstado,
       cambiarCargoDeUbicacion,
+      cambiarIsvIncluidoDeUbicacion,
       obtenerUbicacionPorId,
       refrescar,
     ]

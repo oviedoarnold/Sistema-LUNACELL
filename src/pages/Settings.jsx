@@ -12,6 +12,7 @@ import { SalesContext } from "../context/contexts"
 import { useAuth } from "../hooks/useAuth"
 import { useBloqueoDeActualizacion } from "../hooks/useBloqueoDeActualizacion"
 import PorcentajeAdicional from "../components/configuracion/PorcentajeAdicional"
+import IsvIncluidoPorUbicacion from "../components/configuracion/IsvIncluidoPorUbicacion"
 import TablaDeUsuarios from "../components/configuracion/TablaDeUsuarios"
 
 import { FaPlus } from "react-icons/fa"
@@ -1229,6 +1230,8 @@ function Settings() {
       </section>
 
       <PorcentajeAdicional />
+
+      <IsvIncluidoPorUbicacion />
 
       {/* =====================================
           USUARIOS

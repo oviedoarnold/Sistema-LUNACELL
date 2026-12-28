@@ -43,6 +43,8 @@ const aRenglonDeApp = (fila) => ({
   quantity: Number(fila.cantidad),
   price: Number(fila.precio),
   subtotal: Number(fila.subtotal),
+  // 0069: el precio final, si la ubicación cotizó con el ISV incluido.
+  ...(fila.precio_con_isv === null || fila.precio_con_isv === undefined ? {} : { finalPrice: Number(fila.precio_con_isv) }),
 })
 
 export const numeroDeCotizacion = (correlativo) =>
@@ -188,6 +190,8 @@ async function guardarRenglones(cotizacionId, items, empresaId) {
       cantidad: item.qty ?? item.quantity,
       precio: item.price,
       subtotal: item.subtotal,
+      // Solo con el ISV incluido (0069): sin esa migración la columna no existe.
+      ...(typeof item.finalPrice === "number" ? { precio_con_isv: item.finalPrice } : {}),
     }))
   )
 

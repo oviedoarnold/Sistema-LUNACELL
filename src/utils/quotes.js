@@ -1,5 +1,6 @@
 import { calculateCartSubtotal, hasEnoughStock } from "./cart"
 import { crearId } from "./ids"
+import { precioSinIsv, totalesConIsvIncluido } from "./isvIncluido"
 
 export const VIGENTE = "vigente"
 export const POR_VENCER = "por-vencer"
@@ -20,7 +21,22 @@ export function getQuoteItemQuantity(item) {
   return Number(item?.quantity ?? item?.qty ?? 0)
 }
 
-export function calculateQuoteTotals(items, { includeTax, taxRate }) {
+/*
+  `pricesIncludeTax` (0069): en la ubicación cuyos precios ya traen el ISV, el
+  ISV se saca del precio, con la misma regla que la venta.
+*/
+export function calculateQuoteTotals(items, { includeTax, taxRate, pricesIncludeTax = false }) {
+  const rate = Number(taxRate) || 0
+
+  if (pricesIncludeTax && rate > 0) {
+    const { subtotal, tax, total } = totalesConIsvIncluido(
+      (items || []).map((item) => ({ precio: item.price, cantidad: getQuoteItemQuantity(item) })),
+      rate
+    )
+
+    return { subtotal, tax, taxRate: rate, total }
+  }
+
   const subtotal = calculateCartSubtotal(
     (items || []).map((item) => ({
       price: item.price,
@@ -28,7 +44,6 @@ export function calculateQuoteTotals(items, { includeTax, taxRate }) {
     }))
   )
 
-  const rate = Number(taxRate) || 0
   const tax = includeTax ? subtotal * (rate / 100) : 0
 
   return { subtotal, tax, taxRate: rate, total: subtotal + tax }
@@ -101,13 +116,40 @@ export function filterQuotesBySearchText(quotes, searchText) {
   )
 }
 
+/*
+  Un renglón del carrito como renglón de la cotización. Con `tasaIncluida` (los
+  precios de la ubicación ya traen el ISV, 0069) el renglón muestra el precio sin
+  ISV, como la factura, y guarda el final en `finalPrice` para facturarla después
+  al mismo precio.
+*/
+export function lineaDeCotizacion(item, tasaIncluida = null) {
+  const final = Number(item.price || 0)
+  const cantidad = Number(item.quantity || 0)
+  const incluida = typeof tasaIncluida === "number"
+  const price = incluida ? precioSinIsv(final, tasaIncluida) : final
+
+  return {
+    productId: item.id,
+    id: item.id,
+    code: item.code || "",
+    name: item.name,
+    category: item.category || "",
+    price,
+    qty: cantidad,
+    quantity: cantidad,
+    subtotal: incluida ? Math.round(price * 100 * cantidad) / 100 : price * cantidad,
+    ...(incluida ? { finalPrice: final } : {}),
+  }
+}
+
 export function convertQuoteToCartLines(quote) {
   return (quote?.items || []).map((item) => ({
     id: item.productId ?? item.id,
     code: item.code || "",
     name: item.name,
     category: item.category || "",
-    price: Number(item.price || 0),
+    // Con el ISV incluido (0069), al carrito vuelve el precio final.
+    price: Number(item.finalPrice ?? item.price ?? 0),
     quantity: getQuoteItemQuantity(item),
   }))
 }

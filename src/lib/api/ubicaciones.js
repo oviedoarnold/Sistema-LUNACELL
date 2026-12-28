@@ -29,6 +29,13 @@ export const aUbicacionDeApp = (fila) => ({
   */
   chargesFee: fila.cobra_cargo !== false,
   cargoConfigurable: Object.hasOwn(fila, "cobra_cargo"),
+  /*
+    Si los precios ya incluyen el ISV (0069): solo en la ubicación fiscal. Sin la
+    0069 la fila no trae la columna: el ISV se suma encima, como antes, y
+    Configuración no muestra la opción (`isvIncluidoConfigurable`).
+  */
+  pricesIncludeTax: fila.precios_incluyen_isv === true,
+  isvIncluidoConfigurable: Object.hasOwn(fila, "precios_incluyen_isv"),
   createdAt: fila.creada_en || "",
 })
 
@@ -301,6 +308,50 @@ export async function traerCambiosDeCargoPorUbicacion({ limite = 6 } = {}) {
     ubicacionId: c.ubicacion_id,
     cobraba: c.cobraba === true,
     cobra: c.cobra === true,
+    por: c.cambiado_por_nombre,
+    en: c.cambiado_en,
+  }))
+}
+
+/*
+  Si los precios de la ubicación incluyen el ISV (0069). Lo decide la base: solo un
+  administrador, para la ubicación fiscal de su empresa, y cada cambio queda en el
+  historial con quién y cuándo. Devuelve el valor que quedó.
+*/
+export async function configurarIsvIncluidoDeUbicacion(ubicacionId, incluye) {
+  const { data, error } = await supabase.rpc("configurar_isv_incluido_de_ubicacion", {
+    p_ubicacion: ubicacionId,
+    p_incluye: Boolean(incluye),
+  })
+
+  if (error) {
+    if (error.code === "42501" || error.code === "II001") {
+      console.error("No se pudo cambiar si los precios incluyen el ISV:", error)
+      throw new Error(`${String(error.message || "").trim() || "No tienes permiso para cambiarlo"}.`)
+    }
+
+    fallo(error, "cambiar si los precios de la ubicación incluyen el ISV")
+  }
+
+  return data?.incluye === true
+}
+
+// Los últimos cambios de «Los precios incluyen ISV». La base solo se los muestra al administrador.
+export async function traerCambiosDeIsvIncluido({ limite = 6 } = {}) {
+  const { data, error } = await supabase
+    .from("cambios_de_isv_incluido_por_ubicacion")
+    .select("id, ubicacion_id, incluia, incluye, cambiado_por_nombre, cambiado_en")
+    .order("cambiado_en", { ascending: false })
+    .order("id", { ascending: false })
+    .limit(limite)
+
+  if (error) fallo(error, "cargar los cambios de «Los precios incluyen ISV»")
+
+  return (data || []).map((c) => ({
+    id: c.id,
+    ubicacionId: c.ubicacion_id,
+    incluia: c.incluia === true,
+    incluye: c.incluye === true,
     por: c.cambiado_por_nombre,
     en: c.cambiado_en,
   }))

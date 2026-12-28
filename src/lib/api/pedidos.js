@@ -45,6 +45,8 @@ const MOTIVOS = {
   FS001: "fuera-de-rango-fiscal",
   // Factura fiscal con el CAI vencido (0065).
   FS002: "cai-vencido",
+  // 0069: el total cambió con el carrito abierto (los precios del destino incluyen el ISV o dejaron de incluirlo).
+  II002: "total-cambiado",
   42501: "sin-permiso",
 }
 
@@ -206,6 +208,8 @@ export async function entregarPedido(pedido, clave) {
       p_rtn_comprador: pedido.rtn || null,
       p_nota: pedido.nota || "",
       p_clave_idempotencia: clave,
+      // 0069: el total que vio quien entrega, si el destino es fiscal. La base rechaza otro.
+      ...(typeof pedido.totalVisto === "number" ? { p_total_visto: pedido.totalVisto } : {}),
     },
     "entregar el pedido"
   )

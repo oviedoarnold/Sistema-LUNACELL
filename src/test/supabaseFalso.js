@@ -1820,6 +1820,33 @@ export function crearSupabaseFalso({
           venta.total = redondear(venta.subtotal + venta.isv)
         }
 
+        // 0069: donde los precios incluyen el ISV, se saca del precio, como incluir_isv_en_precios().
+        const ubicacionDeLaVenta = venta && (datos.ubicaciones || []).find((u) => u.id === venta.ubicacion_id)
+
+        if (venta && !respuesta.data.repetida && ubicacionDeLaVenta?.precios_incluyen_isv === true && venta.tasa_isv > 0) {
+          if (nombre === "registrar_venta_ubicacion") {
+            return Promise.resolve(rechazo("II003", "En esta ubicación los precios ya incluyen el ISV: actualiza la aplicación y vuelve a cobrar"))
+          }
+
+          const renglones = datos.detalle_venta.filter((d) => d.venta_id === venta.id)
+
+          for (const d of renglones) {
+            const neto = Math.round((d.precio * 100 * 100) / (100 + venta.tasa_isv)) / 100
+
+            Object.assign(d, { precio_con_isv: d.precio, precio: neto, subtotal: redondear(neto * d.cantidad) })
+          }
+
+          venta.subtotal = redondear(renglones.reduce((suma, d) => suma + d.subtotal, 0))
+          venta.total = redondear(renglones.reduce((suma, d) => suma + d.precio_con_isv * d.cantidad, 0))
+          venta.isv = redondear(venta.total - venta.subtotal)
+        }
+
+        if (venta && typeof argumentos.p_total_visto === "number" && !respuesta.data.repetida && argumentos.p_total_visto !== venta.total) {
+          return Promise.resolve(
+            rechazo("II002", `El total cambió: viste ${argumentos.p_total_visto.toFixed(2)}, y con la configuración actual de la ubicación el total es ${venta.total.toFixed(2)}. Revisa el carrito y vuelve a cobrar`)
+          )
+        }
+
         if (venta) {
           venta.cargo_por_medio = (argumentos.p_cobros || []).reduce((suma, c) => suma + (c.cargo || 0), 0)
           venta.tasa_cargo = tasaUnica(argumentos.p_cobros)
@@ -1874,6 +1901,46 @@ export function crearSupabaseFalso({
         ubicacion.cobra_cargo = argumentos.p_cobra
 
         return Promise.resolve({ data: { ubicacion_id: ubicacion.id, cobraba, cobra: argumentos.p_cobra }, error: null })
+      }
+
+      // configurar_isv_incluido_de_ubicacion() (0069): solo un administrador, solo en la ubicación fiscal.
+      if (nombre === "configurar_isv_incluido_de_ubicacion") {
+        const falla = fallaDe(nombre, "rpc")
+
+        if (falla) return Promise.resolve({ data: null, error: falla })
+
+        const usuario = (datos.usuarios || []).find((u) => u.auth_id === sesion?.user?.id && u.activo !== false)
+
+        if (usuario?.rol !== "admin") {
+          return Promise.resolve(rechazo("42501", "Solo un administrador decide si los precios incluyen el ISV"))
+        }
+
+        const ubicacion = (datos.ubicaciones || []).find((u) => u.id === argumentos.p_ubicacion)
+
+        if (!ubicacion) return Promise.resolve(rechazo("42501", "La ubicación no existe en tu empresa"))
+
+        if (argumentos.p_incluye && ubicacion.emite_fiscal !== true) {
+          return Promise.resolve(rechazo("II001", `«${ubicacion.nombre}» no emite factura fiscal`))
+        }
+
+        const incluia = ubicacion.precios_incluyen_isv === true
+
+        datos.cambios_de_isv_incluido_por_ubicacion = datos.cambios_de_isv_incluido_por_ubicacion || []
+
+        if (incluia !== argumentos.p_incluye) {
+          datos.cambios_de_isv_incluido_por_ubicacion.push({
+            id: datos.cambios_de_isv_incluido_por_ubicacion.length + 1,
+            ubicacion_id: ubicacion.id,
+            incluia,
+            incluye: argumentos.p_incluye,
+            cambiado_por_nombre: usuario.nombre,
+            cambiado_en: "2026-12-28T15:00:00.000Z",
+          })
+        }
+
+        ubicacion.precios_incluyen_isv = argumentos.p_incluye
+
+        return Promise.resolve({ data: { ubicacion_id: ubicacion.id, incluia, incluye: argumentos.p_incluye }, error: null })
       }
 
       // configurar_cargos_por_medio() (0044): solo un administrador, y cada cambio al historial.

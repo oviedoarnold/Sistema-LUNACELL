@@ -182,6 +182,7 @@ const aFilaDeUbicacion = (ubicacion) => ({
   vende_sin_conexion: ubicacion.offline === true,
   // Solo si la prueba la trae: sin ella la base es anterior a la 0067.
   ...(ubicacion.chargesFee === undefined ? {} : { cobra_cargo: ubicacion.chargesFee }),
+  ...(ubicacion.pricesIncludeTax === undefined ? {} : { precios_incluyen_isv: ubicacion.pricesIncludeTax }),
   creada_en: "2026-01-01",
 })
 
