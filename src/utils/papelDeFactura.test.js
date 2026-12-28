@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest"
 
-import { CLAVE_DEL_PAPEL, guardarPapel, leerPapel, normalizarPapel, papelDeValor, valorDelPapel } from "./papelDeFactura"
+import {
+  ANCHOS_DE_TICKET,
+  CLAVE_DEL_PAPEL,
+  OPCIONES_DE_PAPEL,
+  guardarPapel,
+  leerPapel,
+  normalizarPapel,
+  papelDeValor,
+  valorDelPapel,
+} from "./papelDeFactura"
 
 const almacen = (inicial = {}) => {
   const datos = { ...inicial }
@@ -44,5 +53,17 @@ describe("papel de la factura en este dispositivo", () => {
 
   it("el valor del selector va y vuelve", () => {
     for (const valor of ["ticket-80", "ticket-58", "carta"]) expect(valorDelPapel(papelDeValor(valor))).toBe(valor)
+  })
+})
+
+describe("ANCHOS_DE_TICKET", () => {
+  // 3nStar RPT006S con el controlador POS-80: página de 72.1 mm, sin margen propio.
+  it("cada papel: su área imprimible y el ancho útil con 1 mm de seguridad por lado", () => {
+    expect(ANCHOS_DE_TICKET[80]).toEqual({ papel: 80, imprimible: 72, util: 70 })
+    expect(ANCHOS_DE_TICKET[58]).toEqual({ papel: 58, imprimible: 48, util: 46 })
+  })
+
+  it("las opciones siguen llamándose por el papel que se compra", () => {
+    expect(OPCIONES_DE_PAPEL.map((o) => o.etiqueta)).toEqual(["Ticket 80 mm", "Ticket 58 mm", "Hoja carta"])
   })
 })

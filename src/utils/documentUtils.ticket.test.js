@@ -16,7 +16,8 @@ const jsPDF = vi.fn(function () {
 vi.mock("html2canvas", () => ({ default: (...args) => html2canvas(...args) }))
 vi.mock("jspdf", () => ({ default: function (...args) { return jsPDF(...args) } }))
 
-const { altoDeLaPagina, descargarTicketPDF, htmlDelTicket, imprimirTicket, reglaDePagina } = await import("./documentUtils")
+const { AVANCE_AL_CORTE_MM, MARGEN_FINAL_MM, altoDeLaPagina, descargarTicketPDF, htmlDelTicket, imprimirTicket, reglaDePagina } =
+  await import("./documentUtils")
 
 function ticketDePrueba(ancho = 80) {
   const envoltura = document.createElement("div")
@@ -32,18 +33,35 @@ beforeEach(() => {
 })
 
 describe("htmlDelTicket", () => {
-  it("arma una página del ancho del papel con el ticket dentro y el título escapado", () => {
-    const html = htmlDelTicket({ cuerpo: "<div class=\"tk\">X</div>", titulo: "Factura <1>", anchoDelPapel: 58 })
+  /*
+    El controlador de la impresora (POS-80 de la 3nStar RPT006S) ofrece una
+    página de 72.1 mm y empieza a contar desde el área imprimible: si la página
+    midiera 80 mm, el ticket de 72 centrado empezaría 4 mm a la derecha y se
+    perderían sus últimos 4 mm.
+  */
+  it.each([
+    [80, 72],
+    [58, 48],
+  ])("papel de %i mm: la página y el body miden el área imprimible (%i mm)", (papel, imprimible) => {
+    const html = htmlDelTicket({ cuerpo: "<div class=\"tk\">X</div>", titulo: "Factura <1>", anchoDelPapel: papel })
 
     expect(html).toContain("<title>Factura &lt;1&gt;</title>")
-    expect(html).toContain("body { width: 58mm;")
+    expect(html).toContain(`body { width: ${imprimible}mm;`)
     expect(html).toContain('<div class="tk">X</div>')
-    expect(html).toContain("@page { size: 58mm")
+    expect(html).toContain(`@page { size: ${imprimible}mm 297mm; margin: 0; }`)
+    expect(html).not.toContain(`${papel}mm`)
   })
 
-  it("el alto de la página es el del ticket más un margen para el corte", () => {
-    // 96 px son 25.4 mm.
-    expect(altoDeLaPagina(960)).toBe(Math.ceil(254 + 6))
+  it("un ancho desconocido usa el papel de 80 mm", () => {
+    expect(htmlDelTicket({ cuerpo: "", anchoDelPapel: 99 })).toContain("body { width: 72mm;")
+  })
+
+  it("el alto de la página es el del ticket más el avance para que el corte caiga en blanco", () => {
+    // 96 px son 25.4 mm. Con los 4 mm de abajo del ticket quedan 16 mm en blanco tras el último texto.
+    expect(AVANCE_AL_CORTE_MM).toBe(12)
+    expect(altoDeLaPagina(960)).toBe(Math.ceil(254 + 12))
+    // El PDF no pasa por la cuchilla: conserva su margen de 6 mm.
+    expect(MARGEN_FINAL_MM).toBe(6)
     expect(reglaDePagina(80, 260)).toBe("@page { size: 80mm 260mm; margin: 0; }")
   })
 })
@@ -87,17 +105,17 @@ describe("imprimirTicket", () => {
     expect(pagina).toContain("<style>.tk{font-size:9pt}</style>")
     expect(pagina).not.toContain("data:image/png;base64,IMAGEN")
     expect(pagina).toContain("<title>Factura 000-001-01-00000777</title>")
-    expect(regla.textContent).toBe(reglaDePagina(80, altoDeLaPagina(1920)))
+    expect(regla.textContent).toBe(reglaDePagina(72, altoDeLaPagina(1920)))
 
     vi.advanceTimersByTime(250)
     expect(ventana.print).toHaveBeenCalledTimes(1)
   })
 
-  it("en papel de 58 mm la página mide 58 mm de ancho", async () => {
+  it("en papel de 58 mm la página mide 48 mm de ancho, el área imprimible", async () => {
     await imprimirTicket(ticketDePrueba(58))
 
-    expect(escrito.at(-1)).toContain("body { width: 58mm;")
-    expect(regla.textContent).toMatch(/^@page \{ size: 58mm \d+mm; margin: 0; \}$/)
+    expect(escrito.at(-1)).toContain("body { width: 48mm;")
+    expect(regla.textContent).toMatch(/^@page \{ size: 48mm \d+mm; margin: 0; \}$/)
   })
 
   it("si el navegador bloquea la ventana, dice cómo permitirla", async () => {

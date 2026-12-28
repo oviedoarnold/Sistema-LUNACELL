@@ -430,9 +430,10 @@ td.num,th.num{text-align:right;font-family:var(--font-mono);}
   max-width: none;
 }
 
-/* El ticket en la vista previa: la tira de papel blanco con un borde, a su tamaño real. */
+/* El ticket en la vista previa: la tira de papel blanco con un borde, a su tamaño real.
+   El contenido mide lo mismo que en el papel (70 o 46 mm): mismos cortes de línea. */
 .document-preview-body .vista-hoja .tk {
-  padding-inline: 3mm;
+  padding-inline: calc(3mm + var(--tk-margen));
   width: calc(var(--tk-ancho) + 6mm);
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.18);
 }
@@ -445,6 +446,13 @@ td.num,th.num{text-align:right;font-family:var(--font-mono);}
   align-items: center;
   padding: 8px 16px;
   border-bottom: 1px solid var(--border, #ddd);
+}
+
+/* Cómo imprimir el ticket: está fuera del documento, así que no sale en el papel. */
+.document-preview-aviso {
+  margin: 0;
+  font-size: 0.8rem;
+  color: var(--text-muted);
 }
 
 .document-preview-controles label {

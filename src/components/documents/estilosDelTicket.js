@@ -7,11 +7,22 @@
   Todo es negro sobre blanco: una impresora térmica no tiene otra tinta. La
   letra se mide en puntos y no cambia con el número de productos: un ticket
   largo crece hacia abajo, no se encoge. El ancho es el área imprimible
-  (72 mm en papel de 80, 48 mm en papel de 58) y llega por --tk-ancho.
+  (72 mm en papel de 80, 48 mm en papel de 58) y llega por --tk-ancho. Empieza
+  en el borde de la página (margin: 0): la página ya mide el área imprimible.
+  Dentro quedan --tk-margen (1 mm) por lado de seguridad: el contenido ocupa
+  70 y 46 mm. Lo que no cabe baja de línea (overflow-wrap); los importes no
+  se parten (nowrap) y van en su propia línea si hace falta.
 
   .tk-cai: el número de autorización completo en una línea en 80 mm. A 8 pt
-  en negrita cabe en 72 mm aun con el más ancho posible (37 caracteres, todo
-  letras). En 58 mm puede usar dos líneas.
+  en negrita cabe en 70 mm aun con el más ancho posible (37 caracteres, todo
+  letras de la A a la D, las más anchas). En 58 mm puede usar dos líneas.
+
+  .tk-firma: 16 mm sobre la línea, para que queden al menos 15 libres para
+  firmar. Solo existe en las facturas al crédito.
+
+  @media print: al imprimir, 1 mm arriba en lugar de 3. La impresora ya deja
+  en blanco lo que hay entre el cabezal y la cuchilla; la pantalla y el PDF
+  conservan los 3 mm.
 
   :where(.tk) p no suma especificidad, así los márgenes de cada clase (firma,
   letras, ejemplar) sí se aplican. La negrita se fija en 700: dentro de un
@@ -23,10 +34,11 @@
 export const ESTILOS_DEL_TICKET = `
 .tk {
   --tk-ancho: 72mm;
+  --tk-margen: 1mm;
   box-sizing: border-box;
   width: var(--tk-ancho);
-  margin: 0 auto;
-  padding: 3mm 0 4mm;
+  margin: 0;
+  padding: 3mm var(--tk-margen) 4mm;
   background: #fff;
   color: #000;
   font-family: Arial, Helvetica, sans-serif;
@@ -66,7 +78,10 @@ export const ESTILOS_DEL_TICKET = `
 .tk-leyenda { border: 0.5mm dashed #000; text-align: center; font-weight: 700; padding: 1mm; margin-bottom: 2mm; }
 .tk-subtitulo { font-weight: 700; margin-bottom: 0.5mm; }
 .tk-nota { font-size: 8pt; }
-.tk-firma { margin-top: 10mm; border-top: 0.3mm solid #000; padding-top: 0.8mm; text-align: center; font-size: 8pt; }
+.tk-firma { margin-top: 16mm; border-top: 0.3mm solid #000; padding-top: 0.8mm; text-align: center; font-size: 8pt; }
 .tk-ejemplar { font-weight: 700; text-align: center; margin-top: 2mm; }
 .tk-gracias { text-align: center; margin-top: 1mm; }
+@media print {
+  .tk { padding-top: 1mm; }
+}
 `
