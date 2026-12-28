@@ -33,7 +33,7 @@ La factura fiscal (venta con `es_fiscal`, la de Lunacell Store) se imprime en la
 ## Cómo se imprime
 
 - **Impresión** (`imprimirTicket`):
-  - la ventana de impresión recibe el HTML del ticket, con sus estilos dentro (`estilosDelTicket.js`) y el logo en una tinta como datos;
+  - el HTML del ticket se arma en un marco oculto de la misma página, con sus estilos dentro (`estilosDelTicket.js`) y el logo en una tinta como datos, y se imprime ese marco (ver «Imprimir sin otra ventana»);
   - la página mide de ancho el área imprimible (72 o 48 mm) y de alto lo que el ticket, más 12 mm de avance para el corte (`AVANCE_AL_CORTE_MM`);
   - arriba el ticket deja 1 mm al imprimir (3 mm en pantalla y en el PDF);
   - abajo quedan unos 16 mm en blanco después de «¡Gracias por su compra!»: los 4 mm del ticket más el avance;
@@ -43,6 +43,22 @@ La factura fiscal (venta con `es_fiscal`, la de Lunacell Store) se imprime en la
 - **Pantalla y vista previa de Facturar:** el contenido mide lo mismo que en el papel (70 o 46 mm), así los cortes de línea coinciden. La vista previa solo añade un borde blanco alrededor.
 - **Lo que no cabe:** baja de línea (nombre del cliente, del vendedor, dirección, motivo). Los importes nunca se parten: si no caben junto a su etiqueta, bajan completos a la línea siguiente.
 - Imprimir o descargar solo lee la venta: no crea ventas ni consume números.
+
+## Imprimir sin otra ventana
+
+- «Imprimir» no abre ventanas ni pestañas: el ticket se prepara en un `iframe` oculto (fuera de la vista, no con `display: none`, para que tenga medidas) y se imprime ese `iframe`. Solo aparece el cuadro de impresión del navegador.
+- El trabajo se llama «Factura 000-001-01-…»: mientras se imprime, la página toma ese título y al terminar recupera el suyo.
+- El marco se quita cuando el navegador avisa que terminó o que se canceló (`afterprint`). Si el aviso no llega, se quita al minuto. Antes de cada impresión se quita cualquier marco que haya quedado.
+- Un clic saca un solo ejemplar: mientras la impresión está en curso, el botón dice «Preparando...» y queda desactivado, y otro clic no imprime de nuevo.
+- La CSP no cambia: el marco está en blanco y es de la propia página, así que `frame-ancestors 'none'` y `X-Frame-Options: DENY` no lo afectan.
+- **Respaldo:** en el teléfono (Android, iPhone, iPad) se usa la ventana de impresión de antes, porque ahí un marco puede imprimir la página entera. Esa ventana se abre en el momento del clic para que el navegador no la bloquee. En la computadora, la ventana solo se usa si el navegador no puede imprimir el marco: nunca se imprime dos veces. Si tampoco se puede abrir la ventana, se avisa: «El navegador no pudo imprimir el ticket. Permite ventanas emergentes para este sitio o usa «Descargar PDF»».
+- Sin conexión imprime igual una factura ya abierta: el marco no pide nada a la red.
+
+### Imprimir sin preguntar (Chrome con `--kiosk-printing`)
+
+- Con `--kiosk-printing`, Chrome y Edge imprimen sin mostrar el cuadro, en el destino que el perfil usó la última vez (si no hay ninguno, en la impresora predeterminada de Windows), y con los ajustes que el perfil recuerda.
+- Antes de usarlo, imprime una vez sin `--kiosk-printing`, con el mismo `--user-data-dir`, eligiendo la POS-80 y los ajustes de «Configurar la impresora». Así el perfil los recuerda.
+- La aplicación funciona igual con y sin esa opción. Una página web no puede quitar el cuadro de impresión por sí sola: solo esa opción del navegador lo hace.
 
 ## Lo que muestra el ticket
 

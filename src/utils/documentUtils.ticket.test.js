@@ -2,8 +2,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
 
 /*
   La impresión y el PDF del ticket. html2canvas y jsPDF se simulan: aquí se
-  comprueba qué se les pide. La impresión no usa ninguno de los dos: manda
-  el HTML del ticket a la ventana de impresión.
+  comprueba qué se les pide. La impresión no usa ninguno de los dos: imprime
+  el HTML del ticket desde un marco oculto.
 */
 
 const canvas = { width: 720, height: 3000, toDataURL: vi.fn(() => "data:image/png;base64,IMAGEN") }
@@ -66,62 +66,257 @@ describe("htmlDelTicket", () => {
   })
 })
 
-describe("imprimirTicket", () => {
-  let ventana
-  let escrito
-  let regla
+/*
+  La impresión del ticket se prepara en un marco oculto dentro de la misma
+  página y se imprime ese marco: no se abre ninguna ventana. jsdom no imprime;
+  aquí print() hace lo que hace el navegador: toma el contenido y, al terminar
+  o al cancelar, avisa con afterprint.
+*/
+const marcos = () => Array.from(document.querySelectorAll("iframe"))
+
+function ventanaEmergente() {
+  const escrito = []
+  const regla = { textContent: "" }
+
+  return {
+    escrito,
+    regla,
+    document: {
+      images: [],
+      open: vi.fn(),
+      write: vi.fn((html) => escrito.push(html)),
+      close: vi.fn(),
+      querySelector: vi.fn(() => ({ getBoundingClientRect: () => ({ height: 1920 }) })),
+      getElementById: vi.fn((id) => (id === "pagina-del-ticket" ? regla : null)),
+    },
+    focus: vi.fn(),
+    print: vi.fn(),
+    close: vi.fn(),
+  }
+}
+
+describe("imprimirTicket: en un marco oculto de la misma página", () => {
+  let impresiones
+
+  // Lo que hace el navegador con print(): toma el contenido del marco y, si se pide, avisa que terminó.
+  function navegador(marco, { avisa = true, falla = false } = {}) {
+    marco.contentWindow.print = vi.fn(() => {
+      if (falla) throw new Error("este navegador no imprime marcos")
+      impresiones.push({
+        enLaPagina: marco.isConnected,
+        tituloDeLaPagina: document.title,
+        html: marco.contentDocument.documentElement.outerHTML,
+      })
+      if (avisa) marco.contentWindow.dispatchEvent(new marco.contentWindow.Event("afterprint"))
+    })
+  }
+
+  // Prepara la impresión hasta el momento de llamar a print(): el marco ya tiene el ticket medido.
+  async function preparar(elemento, titulo, opciones) {
+    const promesa = imprimirTicket(elemento, titulo)
+    await vi.advanceTimersByTimeAsync(0)
+    const [marco] = marcos()
+    if (marco) navegador(marco, opciones)
+    return { promesa, marco }
+  }
 
   beforeEach(() => {
     vi.useFakeTimers()
-    escrito = []
-    regla = { textContent: "" }
-    ventana = {
-      document: {
-        images: [],
-        open: vi.fn(),
-        write: vi.fn((html) => escrito.push(html)),
-        close: vi.fn(),
-        querySelector: vi.fn(() => ({ getBoundingClientRect: () => ({ height: 1920 }) })),
-        getElementById: vi.fn((id) => (id === "pagina-del-ticket" ? regla : null)),
-      },
-      focus: vi.fn(),
-      print: vi.fn(),
-      close: vi.fn(),
-    }
-    vi.spyOn(window, "open").mockReturnValue(ventana)
+    impresiones = []
+    document.title = "LUNACELL"
+    vi.spyOn(window, "open").mockReturnValue(null)
   })
 
-  afterEach(() => {
+  afterEach(async () => {
+    // Una prueba que falla no deja una impresión en curso para la siguiente.
+    await vi.runAllTimersAsync()
     vi.useRealTimers()
     vi.restoreAllMocks()
   })
 
-  it("manda el HTML del ticket, no una imagen, y la página toma el alto del ticket", async () => {
-    await imprimirTicket(ticketDePrueba(80), "Factura 000-001-01-00000777")
+  it("no abre ninguna ventana: imprime el HTML del ticket desde el marco, una vez, y la página toma el alto del ticket", async () => {
+    const { promesa, marco } = await preparar(ticketDePrueba(80), "Factura 000-001-01-00000777")
 
-    const pagina = escrito.at(-1)
+    const pagina = marco.contentDocument
+    expect(pagina.body.firstElementChild.outerHTML).toBe('<div class="tk" data-ancho-de-papel="80"><style>.tk{font-size:9pt}</style><p>FACTURA</p><p>000-001-01-00000777</p></div>')
+    expect(pagina.title).toBe("Factura 000-001-01-00000777")
+    // jsdom no mide: el alto sale de 0 px más el avance al corte.
+    expect(pagina.getElementById("pagina-del-ticket").textContent).toBe(reglaDePagina(72, altoDeLaPagina(0)))
+    expect(pagina.documentElement.outerHTML).toContain("body { width: 72mm;")
+
+    await vi.advanceTimersByTimeAsync(251)
+    await promesa
+
+    expect(impresiones).toHaveLength(1)
+    expect(window.open).not.toHaveBeenCalled()
     expect(html2canvas).not.toHaveBeenCalled()
-    expect(pagina).toContain("<p>FACTURA</p><p>000-001-01-00000777</p>")
-    expect(pagina).toContain("<style>.tk{font-size:9pt}</style>")
-    expect(pagina).not.toContain("data:image/png;base64,IMAGEN")
-    expect(pagina).toContain("<title>Factura 000-001-01-00000777</title>")
-    expect(regla.textContent).toBe(reglaDePagina(72, altoDeLaPagina(1920)))
-
-    vi.advanceTimersByTime(250)
-    expect(ventana.print).toHaveBeenCalledTimes(1)
   })
 
   it("en papel de 58 mm la página mide 48 mm de ancho, el área imprimible", async () => {
-    await imprimirTicket(ticketDePrueba(58))
+    const { promesa, marco } = await preparar(ticketDePrueba(58))
 
-    expect(escrito.at(-1)).toContain("body { width: 48mm;")
-    expect(regla.textContent).toMatch(/^@page \{ size: 48mm \d+mm; margin: 0; \}$/)
+    expect(marco.contentDocument.documentElement.outerHTML).toContain("body { width: 48mm;")
+    expect(marco.contentDocument.getElementById("pagina-del-ticket").textContent).toMatch(/^@page \{ size: 48mm \d+mm; margin: 0; \}$/)
+
+    await vi.advanceTimersByTimeAsync(251)
+    await promesa
   })
 
-  it("si el navegador bloquea la ventana, dice cómo permitirla", async () => {
-    window.open.mockReturnValue(null)
+  it("el marco se puede medir: está fuera de la vista, sin display: none, y no se anuncia", async () => {
+    const { promesa, marco } = await preparar(ticketDePrueba(80))
 
-    await expect(imprimirTicket(ticketDePrueba())).rejects.toThrow(/Permite ventanas emergentes/)
+    expect(marco.style.display).not.toBe("none")
+    expect(marco.style.visibility).not.toBe("hidden")
+    expect(marco.style.position).toBe("fixed")
+    expect(marco.style.left).toBe("-10000px")
+    expect(marco.getAttribute("aria-hidden")).toBe("true")
+    expect(marco.tabIndex).toBe(-1)
+
+    await vi.advanceTimersByTimeAsync(251)
+    await promesa
+  })
+
+  it("el trabajo se llama como la factura y al terminar la página recupera su título", async () => {
+    const { promesa } = await preparar(ticketDePrueba(80), "Factura 000-001-01-00000777")
+
+    await vi.advanceTimersByTimeAsync(251)
+    await promesa
+
+    expect(impresiones[0].tituloDeLaPagina).toBe("Factura 000-001-01-00000777")
+    expect(document.title).toBe("LUNACELL")
+  })
+
+  it("el marco se quita al terminar, nunca antes de que el navegador tome el contenido", async () => {
+    const { promesa } = await preparar(ticketDePrueba(80))
+
+    await vi.advanceTimersByTimeAsync(251)
+    await promesa
+
+    expect(impresiones[0].enLaPagina).toBe(true)
+    expect(marcos()).toHaveLength(0)
+  })
+
+  it("si el navegador vuelve de print() antes de imprimir, el marco espera a que avise", async () => {
+    const { promesa, marco } = await preparar(ticketDePrueba(80), "Factura 1", { avisa: false })
+    let terminada = false
+    promesa.then(() => { terminada = true })
+
+    await vi.advanceTimersByTimeAsync(250 + 30_000)
+    expect(marcos()).toEqual([marco])
+    expect(terminada).toBe(false)
+    expect(document.title).toBe("Factura 1")
+
+    marco.contentWindow.dispatchEvent(new marco.contentWindow.Event("afterprint"))
+    await vi.advanceTimersByTimeAsync(0)
+    await promesa
+
+    expect(marcos()).toHaveLength(0)
+    expect(document.title).toBe("LUNACELL")
+  })
+
+  it("al cancelar (el navegador también avisa con afterprint) el marco se quita igual", async () => {
+    const { promesa, marco } = await preparar(ticketDePrueba(80))
+    marco.contentWindow.print = vi.fn(() => marco.contentWindow.dispatchEvent(new marco.contentWindow.Event("afterprint")))
+
+    await vi.advanceTimersByTimeAsync(251)
+    await promesa
+
+    expect(impresiones).toHaveLength(0)
+    expect(marcos()).toHaveLength(0)
+    expect(document.title).toBe("LUNACELL")
+  })
+
+  it("si el navegador nunca avisa, el marco se quita después de un minuto y no se queda", async () => {
+    const { promesa } = await preparar(ticketDePrueba(80), "Factura 1", { avisa: false })
+
+    await vi.advanceTimersByTimeAsync(251 + 60_000)
+    await promesa
+
+    expect(impresiones).toHaveLength(1)
+    expect(marcos()).toHaveLength(0)
+    expect(document.title).toBe("LUNACELL")
+  })
+
+  it("dos impresiones seguidas no dejan marcos", async () => {
+    for (const titulo of ["Factura 1", "Factura 2"]) {
+      const { promesa } = await preparar(ticketDePrueba(80), titulo)
+      await vi.advanceTimersByTimeAsync(251)
+      await promesa
+    }
+
+    expect(impresiones.map((i) => i.tituloDeLaPagina)).toEqual(["Factura 1", "Factura 2"])
+    expect(marcos()).toHaveLength(0)
+  })
+
+  it("un segundo clic mientras se prepara no saca otro ejemplar", async () => {
+    const elemento = ticketDePrueba(80)
+    const primera = imprimirTicket(elemento, "Factura 1")
+    const segunda = imprimirTicket(elemento, "Factura 1")
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(marcos()).toHaveLength(1)
+    navegador(marcos()[0])
+    await vi.advanceTimersByTimeAsync(251)
+    await Promise.all([primera, segunda])
+
+    expect(impresiones).toHaveLength(1)
+    expect(window.open).not.toHaveBeenCalled()
+    expect(marcos()).toHaveLength(0)
+  })
+
+  it("si el navegador no imprime el marco, usa la ventana de antes, sin imprimir dos veces", async () => {
+    const ventana = ventanaEmergente()
+    window.open.mockReturnValue(ventana)
+
+    const { promesa } = await preparar(ticketDePrueba(80), "Factura 000-001-01-00000777", { falla: true })
+    await vi.advanceTimersByTimeAsync(251)
+    await promesa
+    await vi.advanceTimersByTimeAsync(251)
+
+    expect(impresiones).toHaveLength(0)
+    expect(window.open).toHaveBeenCalledTimes(1)
+    expect(ventana.print).toHaveBeenCalledTimes(1)
+    expect(ventana.escrito.at(-1)).toContain("<title>Factura 000-001-01-00000777</title>")
+    expect(ventana.escrito.at(-1)).toContain("<p>FACTURA</p><p>000-001-01-00000777</p>")
+    expect(ventana.regla.textContent).toBe(reglaDePagina(72, altoDeLaPagina(1920)))
+    expect(marcos()).toHaveLength(0)
+    expect(document.title).toBe("LUNACELL")
+  })
+
+  it.each([
+    ["Android", "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0 Mobile Safari/537.36"],
+    ["iPhone", "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"],
+  ])("en el teléfono (%s) usa la ventana de antes: ahí un marco puede imprimir la página entera", async (_, agente) => {
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue(agente)
+    const ventana = ventanaEmergente()
+    window.open.mockReturnValue(ventana)
+
+    const promesa = imprimirTicket(ticketDePrueba(58), "Factura 1")
+    // En el mismo clic, antes de cualquier espera: así el navegador no la bloquea.
+    expect(window.open).toHaveBeenCalledTimes(1)
+    await promesa
+    await vi.advanceTimersByTimeAsync(251)
+
+    expect(marcos()).toHaveLength(0)
+    expect(ventana.print).toHaveBeenCalledTimes(1)
+    expect(ventana.escrito.at(-1)).toContain("body { width: 48mm;")
+  })
+
+  it("si tampoco puede abrir la ventana, lo dice claro y no deja nada", async () => {
+    const { promesa } = await preparar(ticketDePrueba(80), "Factura 1", { falla: true })
+    const resultado = promesa.catch((error) => error)
+    await vi.advanceTimersByTimeAsync(251)
+
+    expect((await resultado).message).toBe(
+      "El navegador no pudo imprimir el ticket. Permite ventanas emergentes para este sitio o usa «Descargar PDF»."
+    )
+    expect(marcos()).toHaveLength(0)
+    expect(document.title).toBe("LUNACELL")
+  })
+
+  it("sin documento, lo dice", async () => {
+    await expect(imprimirTicket(null)).rejects.toThrow("No se encontró el documento para imprimir.")
+    expect(marcos()).toHaveLength(0)
   })
 })
 
