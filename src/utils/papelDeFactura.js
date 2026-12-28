@@ -5,9 +5,13 @@
   conectada a este equipo: la tienda puede tener una de tickets y la oficina
   una de hojas carta. Cambiarlo no toca ninguna venta.
 
-  El ancho de la impresora del cliente no está confirmado: 80 mm es el valor
-  inicial y 58 mm la otra opción. El área imprimible es menor que el papel
-  porque el cabezal no llega a los bordes.
+  La opción se llama por el papel que compra el cliente (80 o 58 mm), pero se
+  imprime sobre el área imprimible: el cabezal no llega a los bordes. La
+  impresora de la tienda (3nStar RPT006S, controlador «POS-80») ofrece una
+  página de 72.1 mm, sin margen propio, y cuenta desde ese área: la página
+  del ticket mide «imprimible», no «papel». Dentro de ella queda 1 mm de
+  seguridad por lado (el controlador informa de 71.9 a 72.1 mm), así que el
+  contenido ocupa «util».
 
   El documento interno no usa esta preferencia: sigue siempre en carta.
 */
@@ -15,8 +19,8 @@
 export const CLAVE_DEL_PAPEL = "lunacell.papelDeFactura"
 
 export const ANCHOS_DE_TICKET = {
-  80: { papel: 80, imprimible: 72 },
-  58: { papel: 58, imprimible: 48 },
+  80: { papel: 80, imprimible: 72, util: 70 },
+  58: { papel: 58, imprimible: 48, util: 46 },
 }
 
 // El destino del ejemplar impreso. No se guarda: cada impresión empieza por el original.

@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs"
+import path from "node:path"
+import { cwd } from "node:process"
 import { describe, expect, it } from "vitest"
 import { render, screen, within } from "@testing-library/react"
 
@@ -205,6 +208,38 @@ describe("TicketDeFactura: tamaño", () => {
     const de58 = ticket(facturaDePrueba(), { ancho: 58 })
     expect(de58.style.getPropertyValue("--tk-ancho")).toBe("48mm")
     expect(de58.dataset.anchoDePapel).toBe("58")
+  })
+
+  it("1 mm de seguridad por lado dentro del área imprimible: el contenido útil mide 70 y 46 mm", () => {
+    // El controlador informa de 71.9 a 72.1 mm: el margen evita perder el último carácter.
+    expect(ESTILOS_DEL_TICKET).toMatch(/\.tk \{[^}]*--tk-margen: 1mm;/)
+    expect(ESTILOS_DEL_TICKET).toMatch(/\.tk \{[^}]*padding: 3mm var\(--tk-margen\) 4mm;/)
+    expect(ESTILOS_DEL_TICKET).toMatch(/\.tk \{[^}]*box-sizing: border-box;/)
+    // Sin margen añadido a la izquierda: el ticket empieza donde empieza la página.
+    expect(ESTILOS_DEL_TICKET).toMatch(/\.tk \{[^}]*margin: 0;/)
+    expect(ESTILOS_DEL_TICKET).not.toMatch(/\.tk \{[^}]*margin: 0 auto;/)
+  })
+
+  it("al crédito deja al menos 15 mm libres para firmar sobre la línea", () => {
+    expect(ESTILOS_DEL_TICKET).toMatch(/\.tk-firma \{[^}]*margin-top: 16mm;/)
+    expect(ticket(facturaDePrueba({ formaPago: "credito" })).querySelector(".tk-firma")).not.toBeNull()
+    expect(ticket(facturaDePrueba()).querySelector(".tk-firma")).toBeNull()
+  })
+
+  it("al imprimir, el espacio de arriba es de 1 mm; en pantalla sigue en 3 mm", () => {
+    expect(ESTILOS_DEL_TICKET).toMatch(/\.tk \{[^}]*padding: 3mm var\(--tk-margen\) 4mm;/)
+    expect(ESTILOS_DEL_TICKET).toMatch(/@media print \{\s*\.tk \{ padding-top: 1mm; \}\s*\}/)
+    // Va después de la regla general, así la sustituye al imprimir.
+    expect(ESTILOS_DEL_TICKET.indexOf("@media print")).toBeGreaterThan(ESTILOS_DEL_TICKET.indexOf(".tk {"))
+  })
+
+  it("en pantalla el contenido mide lo mismo que en el papel, así los cortes de línea coinciden", () => {
+    // La vista previa suma 3 mm de borde blanco por lado alrededor del ancho de la página.
+    const hoja = readFileSync(path.resolve(cwd(), "src/styles/lunacell.css"), "utf8").replaceAll("\r", "")
+    const regla = hoja.match(/\.document-preview-body \.vista-hoja \.tk \{([^}]*)\}/)?.[1] || ""
+
+    expect(regla).toMatch(/padding-inline: calc\(3mm \+ var\(--tk-margen\)\);/)
+    expect(regla).toMatch(/width: calc\(var\(--tk-ancho\) \+ 6mm\);/)
   })
 
   it("la hoja de estilos va dentro del ticket, para imprimirlo sin la aplicación", () => {

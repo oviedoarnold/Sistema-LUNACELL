@@ -63,6 +63,17 @@ describe("VentanaDeVenta: factura fiscal", () => {
     expect(supabase.from).not.toHaveBeenCalled()
   })
 
+  it("junto a Papel avisa cómo imprimir el ticket, fuera del documento", () => {
+    abrir(facturaDePrueba())
+
+    const aviso = screen.getByText("Al imprimir: escala 100 %, sin márgenes y sin encabezados")
+    expect(aviso.closest(".tk")).toBeNull()
+    expect(aviso.closest(".document-preview-controles")).not.toBeNull()
+
+    fireEvent.change(screen.getByLabelText("Papel"), { target: { value: "carta" } })
+    expect(screen.queryByText("Al imprimir: escala 100 %, sin márgenes y sin encabezados")).toBeNull()
+  })
+
   it("el papel elegido se guarda en este dispositivo y vale para la siguiente factura", () => {
     const { unmount } = abrir(facturaDePrueba())
 

@@ -1,5 +1,6 @@
 import html2canvas from "html2canvas"
 import jsPDF from "jspdf"
+import { ANCHOS_DE_TICKET } from "./papelDeFactura"
 
 const LETTER_WIDTH_MM = 215.9
 const LETTER_HEIGHT_MM = 279.4
@@ -438,21 +439,35 @@ export async function printDocumentOnePage(
   No se imprime una imagen: la ventana de impresión recibe el HTML del
   ticket, con sus estilos dentro (ESTILOS_DEL_TICKET) y sus imágenes como
   datos, así que el texto sale nítido y funciona sin conexión. La página
-  mide lo que el papel (80 o 58 mm) de ancho y lo que el ticket de alto: un
-  ticket largo es una tira larga, nunca una hoja con la letra reducida.
+  mide de ancho el área imprimible (72 mm en papel de 80, 48 en papel de 58)
+  y de alto lo que el ticket: un ticket largo es una tira larga, nunca una
+  hoja con la letra reducida. El controlador de la impresora empieza a contar
+  en el área imprimible: con una página del ancho del papel, el ticket
+  centrado se corría 4 mm a la derecha y perdía su orilla derecha.
 */
 const MM_POR_PIXEL = 25.4 / 96
-// Un poco de papel en blanco al final para que el corte no se coma la última línea.
+// PDF: un poco de papel en blanco al final.
 export const MARGEN_FINAL_MM = 6
+/*
+  Impresión: lo que avanza el papel después del ticket. Entre el cabezal y la
+  cuchilla quedan unos milímetros: si el blanco del final fuera menor, el corte
+  caería sobre las últimas líneas y su resto saldría al principio del ticket
+  siguiente. Con los 4 mm de abajo del ticket quedan 16 mm en blanco.
+*/
+export const AVANCE_AL_CORTE_MM = 12
 
 const escaparHtml = (texto) =>
   String(texto).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c])
 
-export const altoDeLaPagina = (altoEnPixeles) => Math.ceil(altoEnPixeles * MM_POR_PIXEL + MARGEN_FINAL_MM)
+export const altoDeLaPagina = (altoEnPixeles) => Math.ceil(altoEnPixeles * MM_POR_PIXEL + AVANCE_AL_CORTE_MM)
 
-export const reglaDePagina = (anchoDelPapel, altoMm) => `@page { size: ${anchoDelPapel}mm ${altoMm}mm; margin: 0; }`
+export const reglaDePagina = (anchoMm, altoMm) => `@page { size: ${anchoMm}mm ${altoMm}mm; margin: 0; }`
+
+const medidaDelPapel = (anchoDelPapel) => ANCHOS_DE_TICKET[anchoDelPapel] || ANCHOS_DE_TICKET[80]
 
 export function htmlDelTicket({ cuerpo, titulo = "Factura", anchoDelPapel = 80 }) {
+  const { imprimible } = medidaDelPapel(anchoDelPapel)
+
   return `<!DOCTYPE html>
 <html lang="es">
   <head>
@@ -460,9 +475,9 @@ export function htmlDelTicket({ cuerpo, titulo = "Factura", anchoDelPapel = 80 }
     <title>${escaparHtml(titulo)}</title>
     <style>
       html, body { margin: 0; padding: 0; background: #fff; }
-      body { width: ${anchoDelPapel}mm; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+      body { width: ${imprimible}mm; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
     </style>
-    <style id="pagina-del-ticket">${reglaDePagina(anchoDelPapel, 297)}</style>
+    <style id="pagina-del-ticket">${reglaDePagina(imprimible, 297)}</style>
   </head>
   <body>${cuerpo}</body>
 </html>`
@@ -512,7 +527,7 @@ export async function imprimirTicket(element, title = "Factura") {
     const impreso = printWindow.document.querySelector(".tk")
     const alto = altoDeLaPagina(impreso?.getBoundingClientRect().height || 0)
     const regla = printWindow.document.getElementById("pagina-del-ticket")
-    if (regla) regla.textContent = reglaDePagina(anchoDelPapel, alto)
+    if (regla) regla.textContent = reglaDePagina(medidaDelPapel(anchoDelPapel).imprimible, alto)
 
     window.setTimeout(() => {
       printWindow.focus()

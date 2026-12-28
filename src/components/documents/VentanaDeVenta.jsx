@@ -37,6 +37,10 @@ function ControlesDeFactura({ papel, onPapel, ejemplar, onEjemplar }) {
       </label>
 
       {papel.formato === "ticket" && (
+        <p className="document-preview-aviso">Al imprimir: escala 100 %, sin márgenes y sin encabezados</p>
+      )}
+
+      {papel.formato === "ticket" && (
         <label htmlFor={`${id}-ejemplar`}>
           Ejemplar
           <select id={`${id}-ejemplar`} value={ejemplar} onChange={(e) => onEjemplar(e.target.value)}>
