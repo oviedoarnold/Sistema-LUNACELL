@@ -66,7 +66,7 @@ export function FormularioDeApertura({ antesDeAbrir, onAbrir }) {
       aria-label="Abrir la caja"
       onSubmit={(evento) => {
         evento.preventDefault()
-        if (valor !== null) enviar({ efectivoInicial: valor, nota: nota.trim() })
+        if (valor !== null) void enviar({ efectivoInicial: valor, nota: nota.trim() })
       }}
     >
       {efectivoPrevio > 0 && (
@@ -108,7 +108,7 @@ export function FormularioDeGasto({ onRegistrar }) {
       onSubmit={(evento) => {
         evento.preventDefault()
         if (listo)
-          enviar({ descripcion: descripcion.trim(), monto: valor }, () => {
+          void enviar({ descripcion: descripcion.trim(), monto: valor }, () => {
             setDescripcion("")
             setMonto("")
           })
@@ -153,7 +153,7 @@ export function FormularioDeRetiro({ disponible, onRegistrar }) {
       onSubmit={(evento) => {
         evento.preventDefault()
         if (listo)
-          enviar({ motivo, detalle: detalle.trim(), recibe: recibe.trim(), monto: valor }, () => {
+          void enviar({ motivo, detalle: detalle.trim(), recibe: recibe.trim(), monto: valor }, () => {
             setDetalle("")
             setRecibe("")
             setMonto("")
@@ -211,7 +211,7 @@ export function FormularioDeCierre({ debeHaber, onCerrar }) {
       aria-label="Cerrar la caja"
       onSubmit={(evento) => {
         evento.preventDefault()
-        if (valor !== null && !faltaNota) enviar({ efectivoContado: valor, nota: nota.trim() })
+        if (valor !== null && !faltaNota) void enviar({ efectivoContado: valor, nota: nota.trim() })
       }}
     >
       <p className="caja-nota">
