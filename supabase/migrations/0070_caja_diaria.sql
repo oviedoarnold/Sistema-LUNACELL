@@ -549,6 +549,8 @@ as $$
   select ((p_instante at time zone 'America/Tegucigalpa')::date)::timestamp at time zone 'America/Tegucigalpa'
 $$;
 
+revoke execute on function public.inicio_del_dia_en_honduras(timestamptz) from public, anon, authenticated;
+
 /*
   Lo que entró y salió por una ubicación en [p_desde, p_hasta), con lo que ya está
   registrado. Cada fuente cuenta una sola vez:

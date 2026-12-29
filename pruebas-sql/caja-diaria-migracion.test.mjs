@@ -148,6 +148,7 @@ describe("0070: caja diaria por ubicación", () => {
       "resumen_de_caja(uuid,timestamp with time zone)",
       "registrar_movimiento_de_caja(text,text,text,text,numeric,text,uuid)",
       "caja_en_json(uuid)",
+      "inicio_del_dia_en_honduras(timestamp with time zone)",
     ]) {
       expect([firma, await puede("authenticated", firma), await puede("anon", firma)]).toEqual([firma, false, false])
     }
