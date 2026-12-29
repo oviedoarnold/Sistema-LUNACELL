@@ -78,6 +78,7 @@ export const ESTILOS_DEL_TICKET = `
 .tk-leyenda { border: 0.5mm dashed #000; text-align: center; font-weight: 700; padding: 1mm; margin-bottom: 2mm; }
 .tk-subtitulo { font-weight: 700; margin-bottom: 0.5mm; }
 .tk-nota { font-size: 8pt; }
+.tk-subtotal { font-weight: 700; }
 .tk-firma { margin-top: 16mm; border-top: 0.3mm solid #000; padding-top: 0.8mm; text-align: center; font-size: 8pt; }
 .tk-ejemplar { font-weight: 700; text-align: center; margin-top: 2mm; }
 .tk-gracias { text-align: center; margin-top: 1mm; }

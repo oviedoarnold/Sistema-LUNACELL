@@ -342,6 +342,8 @@ const MOTIVOS_DE_VENTA = {
   // Los precios incluyen el ISV (0069): el total cambió con el carrito abierto, o la aplicación es vieja.
   II002: "total-cambiado",
   II003: "actualizar-aplicacion",
+  // Caja diaria (0070): la ubicación exige abrir la caja para vender. No se gastó número.
+  CJ001: "caja-sin-abrir",
 }
 
 export class ErrorDeVenta extends Error {
@@ -358,8 +360,9 @@ export class ErrorDeVenta extends Error {
   Qué función registra la venta. Con regalías, registrar_venta_con_regalias()
   (0054): la misma venta más lo entregado sin cargo, en una transacción. Con
   medios de pago, sin ISV, con un precio negociado o con el total que vio el
-  vendedor (ubicación fiscal, 0069), registrar_venta_con_medios(). Una venta a
-  crédito con ISV sigue por el camino de siempre.
+  vendedor (ubicación fiscal, 0069), registrar_venta_con_medios(). También
+  donde se exige abrir la caja (0070): es la función que lo comprueba. Una venta
+  a crédito con ISV sigue por el camino de siempre.
 */
 function llamarRegistro(venta, argumentos, { sinIsv, conNegociacion }) {
   const conTotalVisto = typeof venta.totalVisto === "number"
@@ -374,7 +377,7 @@ function llamarRegistro(venta, argumentos, { sinIsv, conNegociacion }) {
     })
   }
 
-  return venta.cobros?.length || sinIsv || conNegociacion || conTotalVisto
+  return venta.cobros?.length || sinIsv || conNegociacion || conTotalVisto || venta.exigeCaja
     ? supabase.rpc("registrar_venta_con_medios", { ...conMedios, ...(conTotalVisto ? { p_total_visto: venta.totalVisto } : {}) })
     : supabase.rpc("registrar_venta_ubicacion", argumentos)
 }

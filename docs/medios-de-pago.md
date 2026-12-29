@@ -179,3 +179,7 @@ esos cobros con tarjeta o enlace (`LM007`) sin registrar nada, y efectivo, trans
 crédito siguen igual. Una venta del teléfono cobrada al 7 % antes de instalar entra directo;
 una hecha después, todavía al 7 %, va a conciliación. Al revés, el frontend nuevo no
 encontraría la tasa y no dejaría cobrar con tarjeta ni enlace.
+
+## Caja diaria
+
+La caja diaria por ubicación (0070) cuadra el efectivo con estos mismos cobros, sin copiarlos: ver [caja-diaria.md](caja-diaria.md).

@@ -1,0 +1,149 @@
+/*
+  Caja diaria (0070) en Facturar: la barra compacta y el panel.
+
+  La barra ocupa una línea y no empuja el carrito; en teléfono baja de línea
+  sin tapar nada. Sin abrir es un aviso, no un bloqueo. Los colores salen de
+  los tokens.
+*/
+.caja-barra {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  margin-bottom: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  font-size: 14px;
+}
+
+.caja-barra-texto {
+  flex: 1 1 auto;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.caja-barra-abierta { border-color: var(--success); background: var(--success-soft); }
+.caja-barra-cerrada,
+.caja-barra-sin_abrir { border-style: dashed; }
+
+.caja-barra-aviso {
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+.caja-panel {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.caja-pestanas {
+  display: flex;
+  gap: var(--space-2);
+  border-bottom: 1px solid var(--border);
+}
+
+.caja-pestanas button {
+  padding: var(--space-2) var(--space-3);
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  font: inherit;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.caja-pestanas button.activa {
+  border-bottom-color: var(--primary);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.caja-resumen-bloques {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: var(--space-3);
+}
+
+.caja-resumen-bloque {
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.caja-resumen-bloque h4,
+.caja-subtitulo,
+.caja-fuera h4 {
+  margin: 0 0 var(--space-2);
+  font-size: 14px;
+}
+
+.caja-resumen-bloque dl { margin: 0; display: grid; gap: 2px; }
+.caja-resumen-bloque dl > div { display: flex; justify-content: space-between; gap: var(--space-2); font-size: 13.5px; }
+.caja-resumen-bloque dd { margin: 0; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.caja-resumen-total { border-top: 1px solid var(--border); padding-top: 2px; font-weight: 700; }
+.caja-resumen-cuadre { background: var(--surface-secondary); }
+
+.caja-nota { margin: 0; font-size: 13px; color: var(--text-muted); }
+.caja-nota-destacada { color: var(--text-primary); }
+
+.caja-avisos { margin: var(--space-2) 0 0; padding-left: 1.2em; font-size: 13px; color: var(--text-primary); }
+
+.caja-movimientos,
+.caja-lista,
+.caja-fuera ul { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--space-2); }
+
+.caja-movimientos li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-size: 13.5px;
+}
+
+.caja-movimientos li > span:first-child { flex: 1 1 200px; display: grid; }
+.caja-movimientos small { color: var(--text-muted); }
+.caja-movimiento-anulado > b { text-decoration: line-through; color: var(--text-muted); }
+
+.caja-formularios { display: grid; gap: var(--space-2); }
+.caja-formularios details { border: 1px solid var(--border); border-radius: var(--radius-sm); padding: var(--space-2) var(--space-3); }
+.caja-formularios summary { cursor: pointer; font-weight: 600; }
+.caja-formulario { display: grid; gap: var(--space-2); margin-top: var(--space-2); }
+
+.caja-cuadre { margin: 0; font-size: 16px; font-weight: 700; }
+.caja-cuadre-cuadra { color: var(--success); }
+.caja-cuadre-falta,
+.caja-cuadre-sobra { color: var(--danger); }
+
+.caja-lista-fila {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--space-2);
+  width: 100%;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.caja-detalle { display: grid; gap: var(--space-2); padding: var(--space-2) 0; }
+.caja-acciones { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+
+/* El ticket que se imprime vive fuera de la pantalla: se ve en el papel, no aquí. */
+.caja-ticket-oculto {
+  position: fixed;
+  left: -10000px;
+  top: 0;
+}
+
+@media (max-width: 720px) {
+  .caja-barra .btn { width: 100%; }
+}

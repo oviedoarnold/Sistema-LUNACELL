@@ -13,6 +13,7 @@ import { useAuth } from "../hooks/useAuth"
 import { useBloqueoDeActualizacion } from "../hooks/useBloqueoDeActualizacion"
 import PorcentajeAdicional from "../components/configuracion/PorcentajeAdicional"
 import IsvIncluidoPorUbicacion from "../components/configuracion/IsvIncluidoPorUbicacion"
+import CajaDiariaPorUbicacion from "../components/configuracion/CajaDiariaPorUbicacion"
 import TablaDeUsuarios from "../components/configuracion/TablaDeUsuarios"
 
 import { FaPlus } from "react-icons/fa"
@@ -1232,6 +1233,8 @@ function Settings() {
       <PorcentajeAdicional />
 
       <IsvIncluidoPorUbicacion />
+
+      <CajaDiariaPorUbicacion />
 
       {/* =====================================
           USUARIOS
