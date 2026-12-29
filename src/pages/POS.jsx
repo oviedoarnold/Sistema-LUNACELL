@@ -27,6 +27,7 @@ import { useCarrito } from "../hooks/useCarrito"
 import { useExistenciaDeMiUbicacion } from "../hooks/useExistenciaDeMiUbicacion"
 import SelectorDeMedios, { AvisoDeMedios } from "../components/pagos/SelectorDeMedios"
 import AvisoDeRecepciones from "../components/transfers/AvisoDeRecepciones"
+import CajaDiaria from "../components/caja/CajaDiaria"
 import {
   cargoDeCobros,
   cobrosDelSelector,
@@ -260,6 +261,14 @@ function POS() {
     ubicación fiscal no vende sin conexión.
   */
   const ubicacionQueFactura = esPedido ? destino : locations.find((u) => String(u.id) === String(ubicacionId))
+  /*
+    Caja diaria (0070) de la ubicación propia. «Exigir apertura» solo cambia por qué
+    función viaja la venta en línea: la base decide si la rechaza. Sin conexión no aplica.
+  */
+  const miUbicacion = locations.find((u) => String(u.id) === String(ubicacionId)) || null
+  const exigeCaja = !modoSinConexion && Boolean(miUbicacion?.requiresCashOpening)
+  const [pedirCaja, setPedirCaja] = useState(0)
+  const [ventasRegistradas, setVentasRegistradas] = useState(0)
   const isvIncluido = !modoSinConexion && Boolean(ubicacionQueFactura?.pricesIncludeTax) && tasaDeLaEmpresa > 0
   // En un pedido manda el destino: si factura con numeración fiscal, lleva ISV siempre.
   const isvFijo = esPedido ? Boolean(destino?.fiscal) : isvIncluido
@@ -959,6 +968,7 @@ function POS() {
     cobros: cobrosDeLaVenta(),
     conIsv,
     ...(mandaTotalVisto ? { totalVisto: totalACobrar } : {}),
+    ...(exigeCaja ? { exigeCaja: true } : {}),
     regalias: llevaRegalias ? regalias.paraEnviar() : [],
     motivoRegalia: regalias.motivo,
     detalleMotivoRegalia: regalias.detalle.trim(),
@@ -1292,6 +1302,24 @@ function POS() {
       return null
     }
 
+    // 0070: en esta ubicación se exige abrir la caja para vender. No se gastó número.
+    if (error?.motivo === "caja-sin-abrir") {
+      await Promise.resolve(refrescarUbicaciones?.()).catch(() => {})
+
+      const abrir = await Swal.fire({
+        icon: "info",
+        title: "Abre la caja para vender",
+        text: `${error.message}. La venta no se registró y el carrito sigue igual.`,
+        showCancelButton: true,
+        confirmButtonText: "Abrir caja",
+        cancelButtonText: "Cerrar",
+      })
+
+      if (abrir.isConfirmed) setPedirCaja((n) => n + 1)
+
+      return null
+    }
+
     // Se cobró con un porcentaje que ya no rige: se lee el vigente y el total se recalcula.
     if (error?.motivo === "porcentaje-cambiado") {
       await Promise.all([refrescarEmpresa?.(), refrescarUbicaciones?.()]).catch(() => {})
@@ -1398,6 +1426,9 @@ function POS() {
       // La venta ya descontó en la base: la pantalla tiene que mostrarlo.
       await existenciasDeMiUbicacion.recargar()
 
+      // La caja (si la ubicación la usa) vuelve a leer su resumen. No espera ni falla la venta.
+      setVentasRegistradas((n) => n + 1)
+
       /*
         Y la copia para vender sin conexión también: si la conexión se cae
         ahora, lo que se acaba de vender no puede seguir apareciendo como
@@ -1477,6 +1508,9 @@ function POS() {
 
       {/* Traslados por recibir (0056): solo informa, no toca la venta. */}
       {!sinServidor && <AvisoDeRecepciones />}
+
+      {/* Caja diaria (0070): solo donde la ubicación la usa; nunca bloquea la venta. */}
+      {!sinServidor && <CajaDiaria ubicacion={miUbicacion} empresa={company} solicitud={pedirCaja} version={ventasRegistradas} />}
 
       {mostrarEstado && (
         <EstadoSinConexion

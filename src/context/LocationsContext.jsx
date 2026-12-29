@@ -10,6 +10,7 @@ import {
   cambiarEstadoUbicacion,
   configurarCargoDeUbicacion,
   configurarIsvIncluidoDeUbicacion,
+  configurarCajaDeUbicacion,
 } from "../lib/api/ubicaciones"
 
 /*
@@ -113,6 +114,15 @@ function LocationsProvider({ children }) {
     [refrescar]
   )
 
+  // La caja diaria de la ubicación (0070): «Usar» y «Exigir apertura». Solo un administrador.
+  const cambiarCajaDeUbicacion = useCallback(
+    async (id, opciones) => {
+      await configurarCajaDeUbicacion(id, opciones)
+      await refrescar()
+    },
+    [refrescar]
+  )
+
   const obtenerUbicacionPorId = useCallback(
     (id) => locations.find((u) => String(u.id) === String(id)) || null,
     [locations]
@@ -140,6 +150,7 @@ function LocationsProvider({ children }) {
       cambiarEstado,
       cambiarCargoDeUbicacion,
       cambiarIsvIncluidoDeUbicacion,
+      cambiarCajaDeUbicacion,
       obtenerUbicacionPorId,
       refrescar,
     }),
@@ -153,6 +164,7 @@ function LocationsProvider({ children }) {
       cambiarEstado,
       cambiarCargoDeUbicacion,
       cambiarIsvIncluidoDeUbicacion,
+      cambiarCajaDeUbicacion,
       obtenerUbicacionPorId,
       refrescar,
     ]

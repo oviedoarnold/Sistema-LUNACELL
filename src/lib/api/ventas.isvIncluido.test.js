@@ -62,3 +62,23 @@ describe("crearVenta con el total visto", () => {
     await expect(crearVenta(venta({ totalVisto: 299 }), { clave: "k5" })).rejects.toMatchObject({ motivo, codigo: code, message: "El total cambió" })
   })
 })
+
+/*
+  Caja diaria (0070): donde se exige abrir la caja, la venta viaja por
+  registrar_venta_con_medios(), que es la que lo comprueba, también a crédito.
+  El rechazo CJ001 llega como «caja-sin-abrir».
+*/
+describe("crearVenta donde se exige abrir la caja", () => {
+  it("a crédito sin total visto va por registrar_venta_con_medios", async () => {
+    await crearVenta(venta({ paymentType: "credito", cobros: [], clientId: "c1", dueDate: "2031-01-31", exigeCaja: true }), { clave: "k9" })
+
+    expect(rpc.mock.calls[0][0]).toBe("registrar_venta_con_medios")
+    expect(rpc.mock.calls[0][1]).toMatchObject({ p_cobros: [], p_forma_pago: "credito" })
+  })
+
+  it("el rechazo CJ001 llega como «caja-sin-abrir»", async () => {
+    rpc.mockResolvedValue({ data: null, error: { code: "CJ001", message: "Abre la caja para vender" } })
+
+    await expect(crearVenta(venta({ exigeCaja: true }), { clave: "k10" })).rejects.toMatchObject({ motivo: "caja-sin-abrir", codigo: "CJ001" })
+  })
+})

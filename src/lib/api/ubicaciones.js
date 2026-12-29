@@ -36,6 +36,14 @@ export const aUbicacionDeApp = (fila) => ({
   */
   pricesIncludeTax: fila.precios_incluyen_isv === true,
   isvIncluidoConfigurable: Object.hasOwn(fila, "precios_incluyen_isv"),
+  /*
+    Caja diaria (0070): si la ubicación la usa y si exige abrirla para vender. Sin
+    la 0070 la fila no trae las columnas: no hay caja y Configuración no muestra
+    los interruptores (`cajaConfigurable`).
+  */
+  usesCashRegister: fila.usa_caja_diaria === true,
+  requiresCashOpening: fila.usa_caja_diaria === true && fila.exige_apertura_de_caja === true,
+  cajaConfigurable: Object.hasOwn(fila, "usa_caja_diaria"),
   createdAt: fila.creada_en || "",
 })
 
@@ -354,5 +362,49 @@ export async function traerCambiosDeIsvIncluido({ limite = 6 } = {}) {
     incluye: c.incluye === true,
     por: c.cambiado_por_nombre,
     en: c.cambiado_en,
+  }))
+}
+
+/*
+  Caja diaria de la ubicación (0070): «Usar caja diaria» y «Exigir apertura para
+  vender». Lo decide la base: solo un administrador; apagar «Usar» apaga también
+  «Exigir», y cada cambio queda en el historial. Devuelve lo que quedó.
+*/
+export async function configurarCajaDeUbicacion(ubicacionId, { usa, exige = false }) {
+  const { data, error } = await supabase.rpc("configurar_caja_de_ubicacion", {
+    p_ubicacion: ubicacionId,
+    p_usa: Boolean(usa),
+    p_exige: Boolean(usa) && Boolean(exige),
+  })
+
+  if (!error) return { usa: data?.usa === true, exige: data?.exige === true }
+
+  const conMensaje = ["42501", "CJ009"].includes(error.code)
+
+  if (!conMensaje) fallo(error, "cambiar la caja diaria de la ubicación")
+
+  console.error("No se pudo cambiar la caja diaria de la ubicación:", error)
+  throw new Error(`${String(error.message || "").trim() || "No tienes permiso para cambiarlo"}.`)
+}
+
+const PROPIEDADES_DE_CAJA = { usa_caja_diaria: "usa", exige_apertura_de_caja: "exige" }
+
+// Los últimos cambios de la caja diaria por ubicación. La base solo se los muestra al administrador.
+export async function traerCambiosDeCaja({ limite = 8 } = {}) {
+  const consulta = supabase
+    .from("cambios_de_caja_por_ubicacion")
+    .select("id, ubicacion_id, propiedad, anterior, nuevo, cambiado_por_nombre, cambiado_en")
+    .order("cambiado_en", { ascending: false })
+  const { data, error } = await consulta.order("id", { ascending: false }).limit(limite)
+
+  if (error) fallo(error, "cargar los cambios de la caja diaria")
+
+  return (data || []).map((fila) => ({
+    id: fila.id,
+    ubicacionId: fila.ubicacion_id,
+    propiedad: PROPIEDADES_DE_CAJA[fila.propiedad] || fila.propiedad,
+    nuevo: fila.nuevo === true,
+    por: fila.cambiado_por_nombre,
+    en: fila.cambiado_en,
   }))
 }

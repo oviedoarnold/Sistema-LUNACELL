@@ -183,6 +183,10 @@ const aFilaDeUbicacion = (ubicacion) => ({
   // Solo si la prueba la trae: sin ella la base es anterior a la 0067.
   ...(ubicacion.chargesFee === undefined ? {} : { cobra_cargo: ubicacion.chargesFee }),
   ...(ubicacion.pricesIncludeTax === undefined ? {} : { precios_incluyen_isv: ubicacion.pricesIncludeTax }),
+  // Caja diaria (0070): solo si la prueba la trae; sin ella la base es anterior a la 0070.
+  ...(ubicacion.usesCashRegister === undefined
+    ? {}
+    : { usa_caja_diaria: ubicacion.usesCashRegister, exige_apertura_de_caja: ubicacion.requiresCashOpening === true }),
   creada_en: "2026-01-01",
 })
 

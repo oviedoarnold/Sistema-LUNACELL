@@ -247,6 +247,7 @@ function SalesProvider({ children }) {
           cobros: venta.cobros || [],
           conIsv: venta.conIsv,
           ...(typeof venta.totalVisto === "number" ? { totalVisto: venta.totalVisto } : {}),
+          ...(venta.exigeCaja ? { exigeCaja: true } : {}),
           regalias: venta.regalias || [],
           motivoRegalia: venta.motivoRegalia,
           detalleMotivoRegalia: venta.detalleMotivoRegalia,
