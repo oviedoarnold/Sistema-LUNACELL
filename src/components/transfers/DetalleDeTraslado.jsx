@@ -7,6 +7,7 @@ import {
   FaMapMarkerAlt,
   FaRegCheckCircle,
   FaRegStickyNote,
+  FaTimesCircle,
   FaUser,
 } from "react-icons/fa"
 
@@ -17,7 +18,11 @@ const CLASE_DEL_ESTADO = {
   recibido: "badge badge-paid",
   pendiente: "badge badge-low",
   con_incidencia: "badge badge-out",
+  cancelado: "badge badge-neutral",
 }
+
+// El botón según el lado (0072): el origen y el administrador cancelan; el destino rechaza.
+const TEXTO_DE_CANCELAR = { cancelar: "Cancelar traslado", rechazar: "Rechazar traslado" }
 
 /*
   Qué se movió en un traslado, de dónde, hacia dónde, cuándo y quién.
@@ -30,10 +35,15 @@ const CLASE_DEL_ESTADO = {
   incidencia». Lo recibido no se edita: uno equivocado se corrige con otro
   traslado en sentido contrario.
 
+  Desde la 0072, mientras espera la recepción, quien lo envió o el
+  administrador ven «Cancelar traslado» y quien puede recibirlo, «Rechazar
+  traslado» (`cancelacion`). Uno cancelado muestra desde qué lado, quién,
+  cuándo y el motivo.
+
   Producto y código a la izquierda y cantidad a la derecha, siempre a la
   vista: la tabla es compacta y no obliga a desplazarse de lado.
 */
-function DetalleDeTraslado({ traslado, puedeRecibir = false, procesando = false, onConfirmar, onReportar, onCerrar }) {
+function DetalleDeTraslado({ traslado, puedeRecibir = false, cancelacion = null, procesando = false, onConfirmar, onReportar, onCancelar, onCerrar }) {
   const total = traslado.unidades ?? traslado.renglones.reduce((suma, r) => suma + r.qty, 0)
   const porRecibir = traslado.status === "pendiente" || traslado.status === "con_incidencia"
   const estado = <span className={CLASE_DEL_ESTADO[traslado.status] || "badge badge-neutral"}>{traslado.estado}</span>
@@ -52,6 +62,10 @@ function DetalleDeTraslado({ traslado, puedeRecibir = false, procesando = false,
     datos.push(["Recibido", `${traslado.recibidoPor || "—"} · ${traslado.recibidoEn}`, FaCheck])
   }
 
+  if (traslado.status === "cancelado") {
+    datos.push(["Cancelado", `${traslado.canceladoPor || "—"} · ${traslado.canceladoEn}`, FaTimesCircle])
+  }
+
   if (traslado.status === "aplicado") {
     datos.push(["Recepción", "Aplicado antes del control de recepción", FaCheck])
   }
@@ -61,6 +75,11 @@ function DetalleDeTraslado({ traslado, puedeRecibir = false, procesando = false,
       <button type="button" className="btn btn-secondary" onClick={onCerrar} disabled={procesando}>
         Cerrar
       </button>
+      {cancelacion && porRecibir && TEXTO_DE_CANCELAR[cancelacion] && (
+        <button type="button" className="btn btn-danger" onClick={onCancelar} disabled={procesando}>
+          <FaTimesCircle aria-hidden="true" />{TEXTO_DE_CANCELAR[cancelacion]}
+        </button>
+      )}
       {puedeRecibir && porRecibir && traslado.status === "pendiente" && (
         <button type="button" className="btn btn-secondary" onClick={onReportar} disabled={procesando}>
           <FaExclamationTriangle aria-hidden="true" />Reportar incidencia
@@ -95,6 +114,16 @@ function DetalleDeTraslado({ traslado, puedeRecibir = false, procesando = false,
             Confirmó {traslado.recibidoPor || "—"} el {traslado.recibidoEn}
           </p>
           <p className="transfers-aviso-nota">{traslado.observacion}</p>
+        </section>
+      )}
+
+      {traslado.status === "cancelado" && (
+        <section className="transfers-aviso transfers-aviso-cancelado" aria-label="Cancelación">
+          <h4>{traslado.estado}</h4>
+          <p>
+            {traslado.canceladoPor || "—"} el {traslado.canceladoEn}
+          </p>
+          <p className="transfers-aviso-nota">{traslado.motivoCancelacion}</p>
         </section>
       )}
 

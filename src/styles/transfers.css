@@ -629,6 +629,23 @@
   border-color: #F6D2CF;
 }
 
+/* La cancelación (0072): terminada, en gris. */
+.transfers-aviso-cancelado {
+  background: #F1F2F4;
+  border-color: #E2E4E7;
+}
+
+/* El motivo de la cancelación en la columna Recepción, en una línea. */
+.transfers-motivo {
+  display: block;
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-muted);
+  font-size: 12.5px;
+}
+
 /* Aviso discreto en el POS: una línea, no bloquea nada. */
 .aviso-recepciones {
   display: flex;

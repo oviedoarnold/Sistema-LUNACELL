@@ -11,6 +11,7 @@ import { ProductContext } from "../context/contexts"
 import { SalesContext } from "../context/contexts"
 import { useAuth } from "../hooks/useAuth"
 import { useBloqueoDeActualizacion } from "../hooks/useBloqueoDeActualizacion"
+import { useCancelacionDeTraslados } from "../hooks/useCancelacionDeTraslados"
 import PorcentajeAdicional from "../components/configuracion/PorcentajeAdicional"
 import IsvIncluidoPorUbicacion from "../components/configuracion/IsvIncluidoPorUbicacion"
 import CajaDiariaPorUbicacion from "../components/configuracion/CajaDiariaPorUbicacion"
@@ -396,6 +397,20 @@ function Settings() {
    * Settings queda reservado para
    * administradores.
    */
+  /*
+    «Eliminar productos» (0072) solo se ofrece, y solo se guarda, si la base ya
+    lo acepta: antes, guardarlo haría fallar todo el usuario.
+  */
+  const eliminarDisponible = useCancelacionDeTraslados()
+
+  // Sin «Inventario», «Eliminar productos» no sirve: no se guarda solo.
+  const permisosParaGuardar = (lista) =>
+    lista.filter(
+      (p) =>
+        p !== permissions.PRODUCTS_DELETE ||
+        (eliminarDisponible && (userForm.role === "admin" || lista.includes(permissions.PRODUCTS)))
+    )
+
   const permissionOptions = [
     {
       id:
@@ -423,6 +438,12 @@ function Settings() {
       label: "Inventario",
       description:
         "Consultar y administrar productos.",
+    },
+    {
+      id: permissions.PRODUCTS_DELETE,
+      label: "Eliminar productos",
+      description:
+        "Eliminar productos del catálogo desde Inventario. Necesita también «Inventario». Las facturas ya emitidas siguen mostrando el producto.",
     },
     {
       id:
@@ -678,11 +699,12 @@ function Settings() {
         return {
           ...current,
 
+          // Quitar «Inventario» quita también «Eliminar productos», que depende de él.
           permissions: exists
             ? current.permissions.filter(
                 (item) =>
-                  item !==
-                  permissionId
+                  item !== permissionId &&
+                  !(permissionId === permissions.PRODUCTS && item === permissions.PRODUCTS_DELETE)
               )
             : [
                 ...current.permissions,
@@ -743,10 +765,11 @@ function Settings() {
   ) => {
     event.preventDefault()
 
-    const permisos =
+    const permisos = permisosParaGuardar(
       userForm.role === "admin"
         ? ADMIN_PERMISSIONS
         : userForm.permissions
+    )
 
     try {
       if (isEditingUser && !(await confirmarCambioDeUbicacion())) {
@@ -1511,10 +1534,15 @@ function Settings() {
                           userForm.role === ROLES.CONTADOR
                             ? CONTADOR_PERMISSIONS.includes(permission.id)
                             : permission.id !== permissions.PRODUCTS_READ
+                        ).filter((permission) =>
+                          permission.id !== permissions.PRODUCTS_DELETE || eliminarDisponible
                         ).map((permission) => {
                           const checked = userForm.permissions.includes(
                             permission.id
                           )
+                          const sinInventario =
+                            permission.id === permissions.PRODUCTS_DELETE &&
+                            !userForm.permissions.includes(permissions.PRODUCTS)
 
                           return (
                             <label
@@ -1530,6 +1558,7 @@ function Settings() {
                                 id={`permiso-${permission.id}`}
                                 type="checkbox"
                                 checked={checked}
+                                disabled={sinInventario}
                                 onChange={() =>
                                   togglePermission(permission.id)
                                 }

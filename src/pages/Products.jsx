@@ -159,6 +159,12 @@ function Products() {
     botones que fallarían.
   */
   const puedeAdministrar = hasPermission(PERMISSIONS.PRODUCTS)
+
+  /*
+    Eliminar es aparte (0072): hace falta «Eliminar productos» además de
+    administrar. Sin él no hay botón; editar sigue igual. La base lo exige igual.
+  */
+  const puedeEliminar = puedeAdministrar && hasPermission(PERMISSIONS.PRODUCTS_DELETE)
   const { ubicacionesActivas = [] } = useContext(LocationsContext)
 
   const { costos, recargar: recargarCostos } = useCostos(Boolean(isAdmin))
@@ -443,9 +449,43 @@ function Products() {
     }
   }
 
+  /*
+    Qué existencia queda del producto, con lo que este usuario puede ver: el
+    total de la empresa si ve todas las ubicaciones; si no, lo de la ubicación
+    que está mirando. null si no puede ver ninguna.
+  */
+  const existenciaQueQueda = (p) => {
+    if (puedeVerElTotal) return { cantidad: Number(p.stock) || 0, donde: "en todas las ubicaciones" }
+
+    const aqui = disponible(p)
+
+    return aqui === null ? null : { cantidad: aqui, donde: `en ${ubicacionVista?.locationName || "esta ubicación"}` }
+  }
+
+  const textoDeLaBaja = (p) => {
+    const queda = existenciaQueQueda(p)
+    const linea = `${p.name} · código ${p.code || "sin código"}`
+
+    if (!queda) return `${linea}. No puedes ver su existencia.`
+    if (queda.cantidad > 0) return `${linea}. Todavía quedan ${queda.cantidad} u. ${queda.donde}. Ya no se podrá vender ni trasladar.`
+
+    return `${linea}. Existencia: 0 u. ${queda.donde}.`
+  }
+
   const remove = async (id) => {
     const p = products.find((x) => x.id === id)
-    const r = await Swal.fire({ title: `¿Eliminar "${p?.name || "producto"}"?`, icon: "warning", showCancelButton: true, confirmButtonText: "Sí, eliminar", cancelButtonText: "Volver" })
+
+    if (!p) return
+
+    const quedan = (existenciaQueQueda(p)?.cantidad || 0) > 0
+    const r = await Swal.fire({
+      title: `¿Eliminar "${p.name}"?`,
+      text: textoDeLaBaja(p),
+      icon: quedan ? "warning" : "question",
+      showCancelButton: true,
+      confirmButtonText: "Sí, eliminar",
+      cancelButtonText: "Volver",
+    })
     if (!r.isConfirmed) return
     try {
       await quitarProducto(id)
@@ -541,7 +581,7 @@ function Products() {
               <td data-etiqueta="Estado">{label ? <StatusBadge variante={variante}>{label}</StatusBadge> : "—"}</td>
               {puedeAdministrar && <td className="celda-acciones"><div className="row-actions">
                 <button type="button" className="btn-icono" aria-label={`Editar ${p.name}`} title="Editar" onClick={() => openEdit(p)}><FaPen aria-hidden="true" /></button>
-                <button type="button" className="btn-icono is-peligro" aria-label={`Eliminar ${p.name}`} title="Eliminar" onClick={() => remove(p.id)}><FaTrash aria-hidden="true" /></button>
+                {puedeEliminar && <button type="button" className="btn-icono is-peligro" aria-label={`Eliminar ${p.name}`} title="Eliminar" onClick={() => remove(p.id)}><FaTrash aria-hidden="true" /></button>}
               </div></td>}
             </tr>
           })}

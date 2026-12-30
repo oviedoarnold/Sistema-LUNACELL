@@ -38,6 +38,11 @@ const MOTIVOS_DE_TRASLADO = {
   LT014: "contenido-cambiado",
   LT015: "incidencia-repetida",
   LT016: "incidencia-invalida",
+  // Cancelación (0072).
+  LT017: "ya-cancelado",
+  LT018: "motivo-invalido",
+  LT019: "origen-inactivo",
+  LT020: "traslado-cancelado",
   42501: "sin-permiso",
 }
 
@@ -121,12 +126,44 @@ export async function reportarIncidencia(trasladoId, nota) {
   return data
 }
 
-const COLUMNAS = `
-  id, numero, origen_id, destino_id, usuario_id, estado, nota, creado_en, unidades,
-  recibido_por, recibido_por_nombre, recibido_en, confirmacion_administrativa, observacion_recepcion,
-  incidencia, incidencia_por_nombre, incidencia_en,
-  traslado_detalle (*)
-`
+/*
+  Cancela un traslado sin recibir (0072), con su motivo. Quién puede y desde
+  qué lado lo decide la base; lo enviado vuelve al origen. Reintentar con el
+  mismo motivo es seguro: responde lo mismo sin devolver dos veces.
+*/
+export async function cancelarTraslado(trasladoId, motivo) {
+  const { data, error } = await supabase.rpc("cancelar_traslado", {
+    p_traslado: trasladoId,
+    p_motivo: motivo,
+  })
+
+  if (error) rechazoDeTraslado(error, "cancelar el traslado")
+
+  return data
+}
+
+/*
+  Si la base ya tiene la 0072 (cancelar traslados y «Eliminar productos»).
+  Pide una columna que solo existe desde entonces: sin ella la consulta falla y
+  la pantalla no ofrece lo nuevo. Cualquier otro fallo también cuenta como «no»:
+  ofrecer un botón que después falla es peor que no ofrecerlo.
+*/
+export async function hayCancelacionDeTraslados() {
+  try {
+    const { error } = await supabase.from("traslados").select("cancelado_en").limit(1)
+
+    return !error
+  } catch {
+    return false
+  }
+}
+
+/*
+  Todas las columnas del traslado (la tabla se concede entera) con sus
+  renglones. Con «*» la misma consulta sirve antes y después de la 0072: si la
+  base todavía no tiene las columnas de la cancelación, simplemente no vienen.
+*/
+const COLUMNAS = "*, traslado_detalle (*)"
 
 /*
   Quién hizo cada traslado, en UNA llamada por página. No sale de la tabla
@@ -200,6 +237,11 @@ export const aTrasladoDeApp = (fila, nombres = new Map(), productos = new Map())
   incident: fila.incidencia || "",
   incidentBy: fila.incidencia_por_nombre || "",
   incidentAt: fila.incidencia_en || null,
+  // Cancelación (0072): desde qué lado (origen, destino o administrador), quién, cuándo y por qué.
+  cancelledBy: fila.cancelado_por_nombre || "",
+  cancelledAt: fila.cancelado_en || null,
+  cancelSide: fila.cancelado_lado || "",
+  cancelReason: fila.motivo_cancelacion || "",
 })
 
 // Los estados que esperan una recepción.

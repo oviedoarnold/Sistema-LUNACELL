@@ -8,13 +8,15 @@ import { useAuth } from "../hooks/useAuth"
 import { useExistencias } from "../hooks/useExistencias"
 import { useNuevoTraslado } from "../hooks/useNuevoTraslado"
 import { useTraslados } from "../hooks/useTraslados"
+import { useCancelacionDeTraslados } from "../hooks/useCancelacionDeTraslados"
 import {
   avisarCambioDeTraslados,
+  comoPuedeCancelar,
   esConfirmacionAdministrativa,
   puedeRecibirEste,
   useTrasladosPorRecibir,
 } from "../hooks/useTrasladosPorRecibir"
-import { confirmarRecepcion, reportarIncidencia, traerTraslado } from "../lib/api/traslados"
+import { cancelarTraslado, confirmarRecepcion, reportarIncidencia, traerTraslado } from "../lib/api/traslados"
 import { fechaYHora, formatDateForDisplay, hora } from "../utils/format"
 import { coincideBusqueda } from "../utils/texto"
 import EmptyState from "../components/crud/EmptyState"
@@ -34,6 +36,11 @@ import "../styles/transfers.css"
   ubicación de quien mira (o todos, para el administrador). En su detalle se
   confirma la recepción o se reporta una incidencia; la base vuelve a
   comprobar quién puede.
+
+  Desde la 0072, mientras espera la recepción, el traslado se cancela desde el
+  origen (quien lo envió), se rechaza desde el destino (quien puede recibirlo)
+  o lo cancela el administrador, siempre con motivo. Lo enviado vuelve al
+  origen. Sin la 0072 en la base, esos botones no aparecen.
 */
 
 const ESTADOS = {
@@ -41,16 +48,27 @@ const ESTADOS = {
   pendiente: "Pendiente de recepción",
   con_incidencia: "Con incidencia",
   recibido: "Recibido",
+  cancelado: "Cancelado",
 }
 
+// Uno cancelado dice desde qué lado (0072).
+const CANCELADO_POR = {
+  origen: "Cancelado por el origen",
+  destino: "Rechazado por el destino",
+  administrador: "Cancelado por el administrador",
+}
+
+const textoDelEstado = (t) => (t.status === "cancelado" && CANCELADO_POR[t.cancelSide]) || ESTADOS[t.status] || t.status
+
 // Cuánto avanzó cada estado: solo se avanza, nunca se vuelve atrás.
-const AVANCE = { pendiente: 0, con_incidencia: 1, recibido: 2, aplicado: 2 }
+const AVANCE = { pendiente: 0, con_incidencia: 1, recibido: 2, aplicado: 2, cancelado: 2 }
 
 const CLASE_DEL_ESTADO = {
   aplicado: "badge badge-paid",
   recibido: "badge badge-paid",
   pendiente: "badge badge-low",
   con_incidencia: "badge badge-out",
+  cancelado: "badge badge-neutral",
 }
 
 const cuantosProductos = (n) => (n === 1 ? "1 producto" : `${n} productos`)
@@ -59,6 +77,7 @@ const cuantasUnidades = (n) => (n === 1 ? "1 unidad" : `${n} unidades`)
 // Por qué un traslado no tiene recepción. El recibido muestra quién y cuándo (ver la tabla).
 function textoDeRecepcion(t) {
   if (t.status === "aplicado") return "Antes del control de recepción"
+  if (t.status === "cancelado") return "No se recibió"
 
   return "Pendiente"
 }
@@ -74,14 +93,20 @@ const cuandoSeRecibio = (iso) => (iso ? `${formatDateForDisplay(new Date(iso))} 
 function CeldaDeRecepcion({ t }) {
   return (
     <div className="transfers-recepcion-datos">
-      {t.status === "recibido" ? (
+      {t.status === "recibido" && (
         <>
           <span className="transfers-receptor">{t.receivedBy || "—"}</span>
           <span className="transfers-recibido-en">{cuandoSeRecibio(t.receivedAt)}</span>
         </>
-      ) : (
-        t.recepcion
       )}
+      {t.status === "cancelado" && (
+        <>
+          <span className="transfers-receptor">{t.cancelledBy || "—"}</span>
+          <span className="transfers-recibido-en">{cuandoSeRecibio(t.cancelledAt)}</span>
+          <span className="transfers-motivo" title={t.cancelReason}>{t.cancelReason}</span>
+        </>
+      )}
+      {t.status !== "recibido" && t.status !== "cancelado" && t.recepcion}
       {t.administrative && <span className="transfers-administrativa">Confirmación administrativa</span>}
     </div>
   )
@@ -196,6 +221,9 @@ function Transfers() {
 
   const { traslados: pendientes, recargar: recargarPendientes } = useTrasladosPorRecibir()
 
+  // Cancelar y rechazar solo si la base ya tiene la 0072.
+  const cancelacionInstalada = useCancelacionDeTraslados(!soloLectura && !user?.sinConexion)
+
   const nombreUbicacion = (id) => locations.find((u) => u.id === id)?.name || "—"
   const nombreProducto = (id) => products.find((p) => String(p.id) === String(id))?.name || "Producto"
 
@@ -240,7 +268,7 @@ function Transfers() {
       origen: nombreUbicacion(t.originId),
       destino: nombreUbicacion(t.destinationId),
       ruta: `${nombreUbicacion(t.originId)} → ${nombreUbicacion(t.destinationId)}`,
-      estado: ESTADOS[t.status] || t.status,
+      estado: textoDelEstado(t),
       recepcion: textoDeRecepcion(t),
       renglones: renglonesConNombre,
       productos: renglonesConNombre.map((r) => `${r.nombre} × ${r.qty}`).join(", "),
@@ -345,6 +373,51 @@ function Transfers() {
       setProcesando(false)
     }
   }
+
+  /*
+    Cancelar (origen o administrador) o rechazar (destino) pide el motivo y avisa
+    que la existencia vuelve al origen. La base vuelve a decidir quién puede, y
+    si alguien confirmó antes, lo dice.
+  */
+  const cancelar = async (t, accion) => {
+    const rechazar = accion === "rechazar"
+    const titulo = rechazar ? "Rechazar traslado" : "Cancelar traslado"
+    const pregunta = await Swal.fire({
+      icon: "warning",
+      title: titulo,
+      text: `${t.numero}: la existencia volverá a ${t.origen}. Asegúrate de que la mercadería regrese.`,
+      input: "textarea",
+      inputLabel: "Motivo",
+      inputPlaceholder: rechazar ? "Por ejemplo: no es para esta ubicación" : "Por ejemplo: se envió al destino equivocado",
+      inputValidator: validarObservacion,
+      showCancelButton: true,
+      confirmButtonText: titulo,
+      cancelButtonText: "Volver",
+    })
+
+    if (!pregunta.isConfirmed) return
+
+    setProcesando(true)
+
+    try {
+      await cancelarTraslado(t.id, String(pregunta.value).trim())
+      await alCambiarRecepcion()
+      setDetalleAbierto(null)
+      Swal.fire({
+        icon: "success",
+        title: rechazar ? "Traslado rechazado" : "Traslado cancelado",
+        text: `${t.numero}: ${cuantasUnidades(t.units)} vuelven a ${t.origen}.`,
+      })
+    } catch (problema) {
+      Swal.fire({ icon: "error", title: rechazar ? "No se pudo rechazar el traslado" : "No se pudo cancelar el traslado", text: problema.message })
+      // Si otro lo confirmó o canceló antes, que la pantalla lo muestre ya.
+      await alCambiarRecepcion().catch(() => {})
+    } finally {
+      setProcesando(false)
+    }
+  }
+
+  const cancelacionDelDetalle = detalle && cancelacionInstalada && !soloLectura ? comoPuedeCancelar(detalle, user, hasPermission) : null
 
   return (
     <div className="view active crud transfers">
@@ -613,11 +686,16 @@ function Transfers() {
             incidencia: detalle.incident,
             incidenciaPor: detalle.incidentBy,
             incidenciaEn: detalle.incidentAt ? fechaYHora(detalle.incidentAt) : "",
+            canceladoPor: detalle.cancelledBy,
+            canceladoEn: detalle.cancelledAt ? fechaYHora(detalle.cancelledAt) : "",
+            motivoCancelacion: detalle.cancelReason,
           }}
           puedeRecibir={!soloLectura && puedeRecibirEste(detalle, user, hasPermission)}
+          cancelacion={cancelacionDelDetalle}
           procesando={procesando}
           onConfirmar={() => confirmar(detalle)}
           onReportar={() => reportar(detalle)}
+          onCancelar={() => cancelar(detalle, cancelacionDelDetalle)}
           onCerrar={() => setDetalleAbierto(null)}
         />
       )}

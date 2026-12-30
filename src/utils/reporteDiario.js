@@ -27,6 +27,8 @@ export const CLASE_DE_MOVIMIENTO = {
   entrega_pedido: "Entrega de pedido",
   traslado_salida: "Traslado: salida",
   traslado_entrada: "Traslado: entrada",
+  // Lo que vuelve al origen al cancelar un traslado sin recibir (0072): ni compra ni venta.
+  traslado_cancelado: "Traslado cancelado: vuelve al origen",
   ajuste: "Ajuste",
   entrada: "Entrada",
   salida: "Salida manual",

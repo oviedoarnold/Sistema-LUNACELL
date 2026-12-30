@@ -350,6 +350,8 @@ export function montarDatos({
   // Tablas y RPC que la prueba arma por su cuenta (modo sin conexión).
   tablasExtra = {},
   rpcsExtra = {},
+  // Migraciones que la prueba quiere como no instaladas (ver crearSupabaseFalso).
+  sinMigraciones = [],
 } = {}) {
   const falso = crearSupabaseFalso({
     tablas: {
@@ -385,6 +387,7 @@ export function montarDatos({
     rpcsExtra,
     sesionInicial: conSesion ? { user: { id: AUTH_ID } } : null,
     fallarEn,
+    sinMigraciones,
   })
 
   globalThis.__supabaseFalso = falso

@@ -378,8 +378,9 @@ describe("0062: códigos manuales", () => {
     // Recuperar su propio código, idéntico, sí puede.
     await como(e.vendedor.authId, "update productos set codigo = 'LC-CAR-SAM-10001' where id = $1", [primero])
 
-    // Desactivado, el número tampoco vuelve.
-    await como(e.vendedor.authId, "update productos set activo = false where id = $1", [primero])
+    // Desactivado, el número tampoco vuelve. (Desactivar exige «Eliminar productos» desde la
+    // 0072; aquí lo hace el dueño de la base: lo que se prueba es el número.)
+    await db.query("update productos set activo = false where id = $1", [primero])
     expect((await e.crear(e.vendedor, cat, sam)).codigo).toBe("LC-CAR-SAM-10002")
 
     // Borrado por el dueño, igual: el registro no depende del producto.

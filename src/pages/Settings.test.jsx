@@ -54,8 +54,10 @@ async function renderSettings({
   bloqueos = [],
   listadoCaido = null,
   permisosExtra = [],
+  sinMigraciones = [],
 } = {}) {
   const falso = montarSupabaseFalso({
+    sinMigraciones,
     usuarios: [
       usuarioDePrueba({ rol: "admin", nombre: "Administrador" }),
       ...usuariosExtra,
@@ -74,6 +76,7 @@ async function renderSettings({
       detalle_venta: [],
       abonos: [],
       bloqueos_de_acceso: bloqueos,
+      traslados: [],
       /*
         Settings ofrece la ubicación operativa, así que necesita las
         ubicaciones activas de la empresa.
@@ -852,5 +855,89 @@ describe("Settings: los privilegios de pedidos", () => {
     fireEvent.submit(document.querySelector("#form-usuario"))
 
     expect(await seccionesGuardadas(falso)).toEqual(["orders-resolve", "pos"])
+  })
+})
+
+/*
+  0072: el permiso «Eliminar productos». Se ofrece solo si la base ya lo
+  acepta, necesita «Inventario» y no se manda nunca sin la 0072 (la base
+  lo rechazaría y no se podría guardar ni a un administrador).
+*/
+describe("Settings: permiso «Eliminar productos»", () => {
+  const VENDEDOR = usuarioDePrueba({ id: "u-2", authId: "auth-2", nombre: "Chofer Camión 01", email: "chofer@ferreteria.test" })
+  const casilla = (modal) => within(modal).queryByRole("checkbox", { name: /eliminar productos/i })
+  const casillaInventario = (modal) => within(modal).getByRole("checkbox", { name: /^inventario/i })
+  const llamadasA = (falso, nombre) => falso.rpc.mock.calls.filter(([n]) => n === nombre)
+
+  async function editar(falso, nombre) {
+    const fila = (await screen.findByText(nombre)).closest("tr")
+    fireEvent.click(accion(fila, /editar/i))
+    return document.querySelector(".modal")
+  }
+
+  it("con la 0072 se ofrece, desactivada mientras no tenga Inventario", async () => {
+    await renderSettings()
+
+    fireEvent.click(screen.getByRole("button", { name: /nuevo usuario/i }))
+    const modal = document.querySelector(".modal")
+
+    await waitFor(() => expect(casilla(modal)).not.toBeNull())
+    if (casillaInventario(modal).checked) fireEvent.click(casillaInventario(modal))
+    expect(casilla(modal)).toBeDisabled()
+
+    fireEvent.click(casillaInventario(modal))
+    expect(casilla(modal)).toBeEnabled()
+    fireEvent.click(casilla(modal))
+    expect(casilla(modal)).toBeChecked()
+  })
+
+  it("quitar Inventario quita también «Eliminar productos»", async () => {
+    const falso = await renderSettings({ usuariosExtra: [VENDEDOR], permisosExtra: permisosDe("u-2", ["products", "products-delete"]) })
+    const modal = await editar(falso, "Chofer Camión 01")
+
+    await waitFor(() => expect(casilla(modal)).toBeChecked())
+    fireEvent.click(casillaInventario(modal))
+
+    expect(casilla(modal)).not.toBeChecked()
+    expect(casilla(modal)).toBeDisabled()
+  })
+
+  it("el contador no la ve", async () => {
+    await renderSettings()
+
+    fireEvent.click(screen.getByRole("button", { name: /nuevo usuario/i }))
+    const modal = document.querySelector(".modal")
+    fireEvent.change(within(modal).getByLabelText(/^rol$/i), { target: { value: "contador" } })
+
+    expect(casilla(modal)).toBeNull()
+  })
+
+  it("se guarda con la 0072", async () => {
+    const falso = await renderSettings({ usuariosExtra: [VENDEDOR], permisosExtra: permisosDe("u-2", ["products"]) })
+    const modal = await editar(falso, "Chofer Camión 01")
+
+    await waitFor(() => expect(casilla(modal)).toBeEnabled())
+    fireEvent.click(casilla(modal))
+    fireEvent.submit(document.querySelector("#form-usuario"))
+
+    await waitFor(() => expect(llamadasA(falso, "guardar_permisos_usuario")).toHaveLength(1))
+    expect(llamadasA(falso, "guardar_permisos_usuario")[0][1].p_secciones).toEqual(expect.arrayContaining(["products", "products-delete"]))
+  })
+
+  it("sin la 0072 no se ofrece y no se manda, ni al guardar a un administrador", async () => {
+    const ADMIN_2 = usuarioDePrueba({ id: "u-3", authId: "auth-3", nombre: "Segunda Administradora", email: "admin2@ferreteria.test", rol: "admin" })
+    const falso = await renderSettings({
+      usuariosExtra: [ADMIN_2],
+      sinMigraciones: ["0072"],
+    })
+    const modal = await editar(falso, "Segunda Administradora")
+
+    expect(casilla(modal)).toBeNull()
+    fireEvent.submit(document.querySelector("#form-usuario"))
+
+    await waitFor(() => expect(llamadasA(falso, "guardar_permisos_usuario")).toHaveLength(1))
+    const secciones = llamadasA(falso, "guardar_permisos_usuario")[0][1].p_secciones
+    expect(secciones).toContain("products")
+    expect(secciones).not.toContain("products-delete")
   })
 })

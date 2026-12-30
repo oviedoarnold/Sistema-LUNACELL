@@ -138,11 +138,14 @@ describe("SEC-3a productos: sin el permiso `products` no se escribe", () => {
 })
 
 describe("SEC-3a productos: con el permiso, se opera dentro de la empresa", () => {
-  it("P4. quien tiene `products` crea, edita y desactiva productos de su empresa", async () => {
+  it("P4. quien tiene `products` crea y edita productos de su empresa; desactivarlos exige además `products-delete` (0072)", async () => {
     const e = await escenario()
 
     const nuevo = (await como(e.catalogo.authId, NUEVO_PRODUCTO, [e.a.empresa, "C-1"])).rows[0].id
     await como(e.catalogo.authId, "update productos set precio = 75 where id = $1", [nuevo])
+    await expect(como(e.catalogo.authId, "update productos set activo = false where id = $1", [nuevo])).rejects.toMatchObject({ code: "42501" })
+
+    await db.query("insert into permisos_usuario (usuario_id, empresa_id, seccion) values ($1, $2, 'products-delete')", [e.catalogo.usuario, e.a.empresa])
     await como(e.catalogo.authId, "update productos set activo = false where id = $1", [nuevo])
 
     const r = await fila("productos", nuevo)

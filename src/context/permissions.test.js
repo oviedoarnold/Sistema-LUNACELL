@@ -7,6 +7,7 @@ import {
   SELLER_PERMISSIONS,
   claveDeAlcance,
   concedePermiso,
+  permisosParaLaBase,
 } from "./permissions"
 
 /*
@@ -134,5 +135,25 @@ describe("claveDeAlcance", () => {
     expect(a).toBe("e1|vendedor|u1|clients,pos,quotes")
     expect(claveDeAlcance({ ...base, locationId: "u2", permissions: ["pos", "clients", "quotes"] })).not.toBe(a)
     expect(claveDeAlcance({ role: "vendedor" })).toBeNull()
+  })
+})
+
+describe("permisosParaLaBase (0072)", () => {
+  it("al administrador no le guarda «Eliminar productos»: la base se lo da por su rol", () => {
+    const delAdmin = permisosParaLaBase("admin")
+
+    expect(delAdmin).toContain(PERMISSIONS.PRODUCTS)
+    expect(delAdmin).not.toContain(PERMISSIONS.PRODUCTS_DELETE)
+    expect(ADMIN_PERMISSIONS).toContain(PERMISSIONS.PRODUCTS_DELETE)
+  })
+
+  it("a un vendedor le guarda lo que se le marcó", () => {
+    expect(permisosParaLaBase("vendedor", ["products", "products-delete"])).toEqual(["products", "products-delete"])
+  })
+
+  it("no es del contador ni del vendedor por omisión", () => {
+    expect(CONTADOR_PERMISSIONS).not.toContain(PERMISSIONS.PRODUCTS_DELETE)
+    expect(SELLER_PERMISSIONS).not.toContain(PERMISSIONS.PRODUCTS_DELETE)
+    expect(permisosParaLaBase("contador", ["products-delete"])).toEqual([])
   })
 })
