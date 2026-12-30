@@ -47,6 +47,20 @@ export function puedeRecibirEste(traslado, user, hasPermission) {
 }
 
 /*
+  Qué botón de cancelación ve este usuario en ESTE traslado (0072), con las
+  mismas reglas que la base: el administrador y quien lo envió, «cancelar»;
+  quien puede recibirlo, «rechazar»; nadie más, null. Solo mientras espera la
+  recepción, nunca el contador ni sin conexión. La base lo vuelve a decidir.
+*/
+export function comoPuedeCancelar(traslado, user, hasPermission) {
+  if (!traslado || !user || user.sinConexion || user.role === ROLES.CONTADOR) return null
+  if (traslado.status !== "pendiente" && traslado.status !== "con_incidencia") return null
+  if (user.role === ROLES.ADMIN || String(traslado.userId || "") === String(user.id)) return "cancelar"
+
+  return puedeRecibirEste(traslado, user, hasPermission) ? "rechazar" : null
+}
+
+/*
   Si el administrador confirmaría como confirmación administrativa: el
   destino no es su ubicación operativa, o lo envió él. La base lo decide
   igual; aquí solo sirve para pedirle la observación antes.

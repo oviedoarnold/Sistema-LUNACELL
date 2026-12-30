@@ -10,6 +10,14 @@ export const PERMISSIONS = {
     tiene `products` ya consulta el catálogo (ver IMPLICA).
   */
   PRODUCTS_READ: "products-read",
+
+  /*
+    Eliminar productos (0072): desactivarlos desde Inventario. Aparte de
+    `products` a propósito, para que nadie borre un producto por error; sirve
+    solo junto con `products`. Nadie lo recibe solo, no se le ofrece al
+    contador, y la base lo exige al pasar un producto de activo a inactivo.
+  */
+  PRODUCTS_DELETE: "products-delete",
   CLIENTS: "clients",
   SUPPLIERS: "suppliers",
   SALES_HISTORY: "sales-history",
@@ -151,6 +159,18 @@ export function permisosDelRol(rol, permisos = []) {
   if (rol === ROLES.CONTADOR) return permisos.filter((p) => CONTADOR_PERMISSIONS.includes(p))
 
   return permisos.filter((p) => p !== PERMISSIONS.PRODUCTS_READ)
+}
+
+/*
+  Lo que se guarda en la base para un rol. Al administrador la base ya le
+  concede «Eliminar productos» por su rol (usuario_tiene_permiso), así que
+  no se guarda: así guardar o crear un administrador funciona igual con o
+  sin la 0072, que es la que admite esa sección.
+*/
+export function permisosParaLaBase(rol, permisos = []) {
+  const delRol = permisosDelRol(rol, permisos)
+
+  return rol === ROLES.ADMIN ? delRol.filter((p) => p !== PERMISSIONS.PRODUCTS_DELETE) : delRol
 }
 
 /*

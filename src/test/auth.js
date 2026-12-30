@@ -15,8 +15,10 @@ export function montarSupabaseFalso({
   cuentas = [],
   sesionInicial = null,
   tablasExtra = {},
+  sinMigraciones = [],
 } = {}) {
   const falso = crearSupabaseFalso({
+    sinMigraciones,
     tablas: {
       usuarios,
       permisos_usuario: permisos,

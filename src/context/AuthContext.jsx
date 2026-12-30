@@ -34,6 +34,7 @@ import {
   ROLES,
   concedePermiso,
   permisosDelRol,
+  permisosParaLaBase,
   alcanceDelPerfil,
 } from "./permissions"
 
@@ -550,7 +551,7 @@ export function AuthProvider({ children }) {
         usuario,
         email: correo,
         rol: role,
-        secciones: permisosDelRol(role, permissions),
+        secciones: permisosParaLaBase(role, permissions),
         ubicacion: locationId || null,
         activo: active,
       })
@@ -613,7 +614,7 @@ export function AuthProvider({ children }) {
       }
 
       if (permissions !== undefined || role !== undefined) {
-        await guardarPermisosDeUsuario(id, permisosDelRol(role, permissions || []))
+        await guardarPermisosDeUsuario(id, permisosParaLaBase(role, permissions || []))
       }
 
       await recargarUsuarios()

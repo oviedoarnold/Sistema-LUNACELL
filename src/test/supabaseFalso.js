@@ -143,6 +143,9 @@ const COLUMNAS_NO_CONCEDIDAS = {
   regalias_venta: ["costo_unitario", "precio_unitario"],
 }
 
+// Las columnas que agrega la 0072 a traslados (ver la opción sinMigraciones).
+const COLUMNAS_DE_LA_0072 = ["cancelado_por", "cancelado_por_nombre", "cancelado_en", "cancelado_lado", "motivo_cancelacion"]
+
 function exigirColumnasConcedidas(tabla, lista) {
   const cerradas = COLUMNAS_NO_CONCEDIDAS[tabla] || []
 
@@ -329,6 +332,12 @@ export function crearSupabaseFalso({
     modo sin conexión): { nombre: (argumentos, { datos, sesion }) => respuesta }.
   */
   rpcsExtra = {},
+  /*
+    Migraciones que la prueba quiere como NO instaladas, por ejemplo ["0072"]:
+    sus columnas pedidas por nombre fallan con 42703 y sus funciones no existen,
+    como en una base que todavía no la tiene.
+  */
+  sinMigraciones = [],
 } = {}) {
   const datos = JSON.parse(JSON.stringify(tablas))
   let sesion = sesionInicial
@@ -378,6 +387,12 @@ export function crearSupabaseFalso({
       const filas = vista ? vista(datos) : datos[nombreTabla] || []
 
       if (estado.accion === "select") {
+        if (sinMigraciones.includes("0072") && nombreTabla === "traslados" && partesDeLaSeleccion(estado.columnas).some((c) => COLUMNAS_DE_LA_0072.includes(c))) {
+          throw Object.assign(new Error("columna inexistente"), {
+            respuesta: { code: "42703", message: "column traslados.cancelado_en does not exist" },
+          })
+        }
+
         const encontradas = aplicarFiltros(filas, estado.filtros).map((f) =>
           proyectar(f, estado.columnas, datos, nombreTabla)
         )
@@ -409,6 +424,19 @@ export function crearSupabaseFalso({
 
       if (estado.accion === "update") {
         const objetivo = aplicarFiltros(filas, estado.filtros)
+
+        // Como el disparador de la 0072: desactivar un producto exige «Eliminar productos».
+        if (!sinMigraciones.includes("0072") && nombreTabla === "productos" && estado.registro?.activo === false && objetivo.some((f) => f.activo !== false)) {
+          const quien = usuarioDeLaSesion()
+          const puede =
+            !quien ||
+            quien.rol === "admin" ||
+            (datos.permisos_usuario || []).some((p) => p.usuario_id === quien.id && p.seccion === "products-delete")
+
+          if (!puede) {
+            throw Object.assign(new Error("sin permiso"), { respuesta: { code: "42501", message: "No tienes permiso para eliminar productos" } })
+          }
+        }
 
         datos[nombreTabla] = filas.map((f) =>
           objetivo.includes(f) ? { ...f, ...estado.registro } : f
@@ -1078,6 +1106,10 @@ export function crearSupabaseFalso({
 
     if (traslado.estado === "recibido") return respuestaDeRecepcion(traslado, true)
 
+    if (traslado.estado === "cancelado") {
+      return rechazo("LT020", `El traslado ${traslado.numero} fue cancelado por ${traslado.cancelado_por_nombre}: ya no se puede recibir`)
+    }
+
     if (traslado.estado !== "pendiente" && traslado.estado !== "con_incidencia") {
       return rechazo("LT011", `El traslado ${traslado.numero} se aplicó antes del control de recepción y no necesita confirmación`)
     }
@@ -1134,6 +1166,10 @@ export function crearSupabaseFalso({
 
     const nota = String(p_nota || "").trim()
 
+    if (traslado.estado === "cancelado") {
+      return rechazo("LT020", `El traslado ${traslado.numero} fue cancelado por ${traslado.cancelado_por_nombre}: ya no admite incidencias`)
+    }
+
     if (traslado.estado === "con_incidencia") return rechazo("LT015", `El traslado ${traslado.numero} ya tiene una incidencia`)
     if (traslado.estado !== "pendiente") return rechazo("LT011", `El traslado ${traslado.numero} no está pendiente de recepción`)
     if (nota.length < 5 || nota.length > 500) return rechazo("LT016", "Describe la incidencia en 5 a 500 caracteres")
@@ -1150,6 +1186,99 @@ export function crearSupabaseFalso({
       data: { traslado_id: traslado.id, numero: traslado.numero, estado: traslado.estado, incidencia: nota, incidencia_en: traslado.incidencia_en, repetida: false },
       error: null,
     }
+  }
+
+  /*
+    La cancelación, como cancelar_traslado() de la 0072: quién y desde qué lado,
+    el motivo, el origen activo y la devolución al origen, una sola vez. Candados
+    y huella se prueban contra el motor real en pruebas-sql.
+  */
+  const canceladorDelTraslado = (traslado) => {
+    const usuario = usuarioDeLaSesion()
+
+    if (!usuario || usuario.rol === "contador" || usuario.empresa_id !== traslado.empresa_id) {
+      return { error: { code: "42501", message: "No tienes permiso para cancelar traslados" } }
+    }
+
+    if (usuario.rol === "admin") return { usuario, lado: "administrador" }
+    if (usuario.id === traslado.usuario_id) return { usuario, lado: "origen" }
+
+    const { error } = receptorDelTraslado(traslado)
+
+    if (error) {
+      return { error: { code: "42501", message: "Solo cancelan este traslado quien lo envió, quien puede recibirlo o el administrador" } }
+    }
+
+    return { usuario, lado: "destino" }
+  }
+
+  const respuestaDeCancelacion = (traslado, repetida) => ({
+    data: {
+      traslado_id: traslado.id, numero: traslado.numero, estado: traslado.estado, cancelado_en: traslado.cancelado_en,
+      cancelado_por_nombre: traslado.cancelado_por_nombre, cancelado_lado: traslado.cancelado_lado,
+      motivo_cancelacion: traslado.motivo_cancelacion, unidades: traslado.unidades, repetida,
+    },
+    error: null,
+  })
+
+  const cancelarTraslado = ({ p_traslado, p_motivo }) => {
+    const traslado = (datos.traslados || []).find((t) => t.id === p_traslado)
+
+    if (!traslado) return rechazo("LT010", "No se encontró el traslado")
+
+    const { usuario, lado, error } = canceladorDelTraslado(traslado)
+
+    if (error) return { data: null, error }
+
+    const motivo = String(p_motivo || "").trim()
+
+    if (traslado.estado === "cancelado") {
+      if (traslado.cancelado_por === usuario.id && traslado.motivo_cancelacion === motivo) return respuestaDeCancelacion(traslado, true)
+
+      return rechazo("LT017", `El traslado ${traslado.numero} ya fue cancelado por ${traslado.cancelado_por_nombre}`)
+    }
+
+    if (traslado.estado === "recibido") return rechazo("LT011", `El traslado ${traslado.numero} ya se recibió en su destino: no se puede cancelar`)
+    if (traslado.estado !== "pendiente" && traslado.estado !== "con_incidencia") {
+      return rechazo("LT011", `El traslado ${traslado.numero} se aplicó antes del control de recepción: no se puede cancelar`)
+    }
+    if (motivo.length < 5 || motivo.length > 500) return rechazo("LT018", "Escribe el motivo de la cancelación en 5 a 500 caracteres")
+
+    const origen = (datos.ubicaciones || []).find((u) => u.id === traslado.origen_id)
+
+    if (origen && origen.activa === false) {
+      return rechazo("LT019", `La ubicación «${origen.nombre}» está desactivada: reactívala para cancelar el traslado ${traslado.numero}`)
+    }
+
+    for (const r of (datos.traslado_detalle || []).filter((d) => d.traslado_id === traslado.id)) {
+      const existe = (datos.inventario_ubicacion || []).some((c) => c.ubicacion_id === traslado.origen_id && c.producto_id === r.producto_id)
+
+      datos.inventario_ubicacion = existe
+        ? datos.inventario_ubicacion.map((c) =>
+            c.ubicacion_id === traslado.origen_id && c.producto_id === r.producto_id ? { ...c, cantidad: Number(c.cantidad) + Number(r.cantidad) } : c
+          )
+        : [...(datos.inventario_ubicacion || []), { empresa_id: traslado.empresa_id, ubicacion_id: traslado.origen_id, producto_id: r.producto_id, cantidad: Number(r.cantidad) }]
+
+      datos.movimientos_inventario = [
+        ...(datos.movimientos_inventario || []),
+        {
+          id: siguienteId(), ...valoresPorOmision("movimientos_inventario"), empresa_id: traslado.empresa_id, producto_id: r.producto_id,
+          usuario_id: usuario.id, venta_id: null, traslado_id: traslado.id, ubicacion_id: traslado.origen_id,
+          tipo: "traslado_cancelado", cantidad: Number(r.cantidad), motivo: `Cancelación del traslado ${traslado.numero}`,
+        },
+      ]
+    }
+
+    Object.assign(traslado, {
+      estado: "cancelado",
+      cancelado_por: usuario.id,
+      cancelado_por_nombre: usuario.nombre,
+      cancelado_en: new Date().toISOString(),
+      cancelado_lado: lado,
+      motivo_cancelacion: motivo,
+    })
+
+    return respuestaDeCancelacion(traslado, false)
   }
 
   /*
@@ -2072,6 +2201,12 @@ export function crearSupabaseFalso({
         return Promise.resolve(
           falla ? { data: null, error: falla } : trasladarEntreUbicaciones(argumentos)
         )
+      }
+
+      if (nombre === "cancelar_traslado" && !sinMigraciones.includes("0072")) {
+        const falla = fallaDe(nombre, "rpc")
+
+        return Promise.resolve(falla ? { data: null, error: falla } : cancelarTraslado(argumentos))
       }
 
       if (nombre === "confirmar_recepcion_traslado" || nombre === "reportar_incidencia_traslado") {
