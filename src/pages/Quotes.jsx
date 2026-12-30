@@ -11,6 +11,8 @@ import { FaFileAlt, FaPlus, FaSearch, FaTrash } from "react-icons/fa"
 import EmptyState from "../components/crud/EmptyState"
 import PageHeader from "../components/crud/PageHeader"
 import SearchInput from "../components/crud/SearchInput"
+import FiltroDeProductos from "../components/crud/FiltroDeProductos"
+import { useFiltroDeProductos } from "../hooks/useFiltroDeProductos"
 
 import { ProductContext } from "../context/contexts"
 import { ClientsContext } from "../context/contexts"
@@ -195,7 +197,10 @@ function Quotes() {
     company?.taxRate ?? 15
   )
 
-  const filteredProducts = useMemo(
+  // Categoría y marca sobre lo que ya filtró el texto. El carrito no se toca.
+  const filtro = useFiltroDeProductos(products)
+
+  const porTexto = useMemo(
     () =>
       filterProductsBySearchText(
         products,
@@ -203,6 +208,8 @@ function Quotes() {
       ),
     [products, search]
   )
+
+  const filteredProducts = filtro.filtrar(porTexto)
 
   const filteredQuotes = useMemo(
     () =>
@@ -307,6 +314,7 @@ function Quotes() {
     setClaveDeCotizacion(claveDeIdempotencia())
 
     setSearch("")
+    filtro.limpiar()
     vaciarCarrito()
     clearSelectedClient()
 
@@ -562,12 +570,14 @@ function Quotes() {
             etiqueta="Buscar producto por nombre o código"
           />
 
+          <FiltroDeProductos filtro={filtro} />
+
           <div className="picker-list">
             {filteredProducts.length === 0 ? (
               <EmptyState
                 Icono={FaSearch}
                 titulo="No se encontraron resultados"
-                descripcion="Prueba con otro nombre o código."
+                descripcion={filtro.activo ? filtro.mensaje(search) : "Prueba con otro nombre o código."}
               />
             ) : (
               filteredProducts.map(

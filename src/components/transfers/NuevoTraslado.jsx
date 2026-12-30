@@ -12,6 +12,7 @@ import {
   FaTruck,
 } from "react-icons/fa"
 
+import FiltroDeProductos from "../crud/FiltroDeProductos"
 import FormField from "../forms/FormField"
 import ModalShell from "../forms/ModalShell"
 import { MiniaturaDeProducto } from "../ImagenDeProducto"
@@ -19,6 +20,7 @@ import { CAMPO_DE_CANTIDAD } from "../../utils/camposNumericos"
 import { cantidadValida, cuantos } from "../../utils/carritoDeTraslado"
 import { mostrarDentroDeLista } from "../../utils/desplazamiento"
 import { coincideBusqueda } from "../../utils/texto"
+import { useFiltroDeProductos } from "../../hooks/useFiltroDeProductos"
 
 /*
   La ventana «Nuevo traslado», como un carrito pequeño.
@@ -49,10 +51,30 @@ function NuevoTraslado({ traslado: t, productos = [], nombreUbicacion, onCerrar 
     }
   }
 
+  /*
+    Categoría y marca de lo que hay en el origen; la categoría sale del catálogo y la
+    marca de ProductContext. Al cambiar cualquiera, el resaltado vuelve al primero.
+  */
+  const filtroBase = useFiltroDeProductos(t.disponibles, {
+    idDe: (e) => e.productId,
+    categoriaDe: (e) => delCatalogo(e.productId)?.category,
+  })
+  const filtro = {
+    ...filtroBase,
+    elegirCategoria: (valor) => {
+      filtroBase.elegirCategoria(valor)
+      setResaltado(0)
+    },
+    elegirMarca: (valor) => {
+      filtroBase.elegirMarca(valor)
+      setResaltado(0)
+    },
+  }
+
   const texto = buscado.trim()
-  const resultados = texto
-    ? t.disponibles.filter((e) => coincideBusqueda(e.productName, texto) || coincideBusqueda(e.code, texto))
-    : t.disponibles
+  const resultados = filtro.filtrar(
+    texto ? t.disponibles.filter((e) => coincideBusqueda(e.productName, texto) || coincideBusqueda(e.code, texto)) : t.disponibles
+  )
 
   const indice = Math.min(resaltado, Math.max(resultados.length - 1, 0))
 
@@ -188,6 +210,8 @@ function NuevoTraslado({ traslado: t, productos = [], nombreUbicacion, onCerrar 
               Enter agrega el resultado resaltado; ↑ y ↓ eligen otro.
             </p>
 
+            {t.disponibles.length > 0 && <FiltroDeProductos filtro={filtro} />}
+
             {!t.origen && !t.sinOrigen && <p className="traslado-vacio">Elige el origen para ver sus productos.</p>}
 
             {t.sinExistencias && (
@@ -198,7 +222,9 @@ function NuevoTraslado({ traslado: t, productos = [], nombreUbicacion, onCerrar 
 
             {t.disponibles.length > 0 && resultados.length === 0 && (
               <p className="traslado-vacio" role="status">
-                Ningún producto con existencia en {nombreOrigen} coincide con «{texto}».
+                {filtro.activo
+                  ? `En ${nombreOrigen}: ${filtro.mensaje(texto)}`
+                  : `Ningún producto con existencia en ${nombreOrigen} coincide con «${texto}».`}
               </p>
             )}
 

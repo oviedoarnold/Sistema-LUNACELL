@@ -1,4 +1,4 @@
-import { Fragment, useMemo, useState } from "react"
+import { Fragment, useContext, useMemo, useState } from "react"
 import { Link } from "react-router-dom"
 import {
   FaBoxOpen,
@@ -15,6 +15,9 @@ import {
 import EmptyState from "../components/crud/EmptyState"
 import PageHeader from "../components/crud/PageHeader"
 import SearchInput from "../components/crud/SearchInput"
+import FiltroDeProductos from "../components/crud/FiltroDeProductos"
+import { ProductContext } from "../context/contexts"
+import { useFiltroDeProductos } from "../hooks/useFiltroDeProductos"
 import Paginacion from "../components/crud/Paginacion"
 
 import { PERMISSIONS } from "../context/permissions"
@@ -175,10 +178,28 @@ function Inventory() {
       ? AVISOS[inicial.motivo][existencias.length > 0 ? "conDatos" : "sinDatos"]
       : ""
 
-  const porTexto = useMemo(
+  /*
+    Categoría y marca salen de los productos que la app ya cargó (ProductContext):
+    la existencia por ubicación no las trae. Mientras cargan, o si fallan, la lista
+    sigue completa y los selectores quedan desactivados.
+  */
+  const catalogo = useContext(ProductContext) ?? {}
+  const productos = catalogo.products
+  const catalogoListo = !catalogo.cargando && !catalogo.error
+  const productoPorId = useMemo(() => new Map((productos || []).map((p) => [String(p.id), p])), [productos])
+
+  const filtro = useFiltroDeProductos(existencias, {
+    idDe: (fila) => fila.productId,
+    categoriaDe: (fila) => productoPorId.get(String(fila.productId))?.category,
+    marcasDisponibles: catalogoListo && Boolean(catalogo.marcasDeProductos),
+  })
+
+  const porTextoSolo = useMemo(
     () => filtrarPorTexto(existencias, busqueda),
     [existencias, busqueda]
   )
+
+  const porTexto = catalogoListo ? filtro.filtrar(porTextoSolo) : porTextoSolo
 
   // Una ubicación elegida es una columna; todas, una columna por ubicación.
   const filas = useMemo(
@@ -221,7 +242,7 @@ function Inventory() {
     La página vuelve a la primera al cambiar la búsqueda o la ubicación: se
     guarda con la clave de lo que se estaba mirando.
   */
-  const claveDePagina = `${busqueda}|${ubicacionElegida}`
+  const claveDePagina = `${busqueda}|${ubicacionElegida}|${filtro.categoria}|${filtro.marca}`
   const [pagina, setPagina] = useState({ clave: "", n: 1 })
   const paginaActual = pagina.clave === claveDePagina ? pagina.n : 1
   const irA = (n) => setPagina({ clave: claveDePagina, n })
@@ -230,7 +251,8 @@ function Inventory() {
   const filasDeLaPagina = rebanada(filas, paginaActual, POR_PAGINA)
   const gruposDeLaPagina = rebanada(grupos, paginaActual, POR_PAGINA)
 
-  const buscando = Boolean(busqueda.trim()) || eligio
+  const filtrando = catalogoListo && filtro.activo
+  const buscando = Boolean(busqueda.trim()) || eligio || filtrando
   const sinResultados = totalDeFilas === 0
 
   /*
@@ -275,6 +297,8 @@ function Inventory() {
               placeholder="Buscar por código o producto..."
               etiqueta="Buscar por código o nombre del producto"
             />
+
+            <FiltroDeProductos filtro={filtro} desactivado={!catalogoListo} />
 
             {ubicaciones.length > 1 && (
               <select
@@ -325,7 +349,7 @@ function Inventory() {
               }
               descripcion={
                 buscando
-                  ? "Prueba con otro código o con parte del nombre."
+                  ? (filtrando && filtro.mensaje(busqueda)) || "Prueba con otro código o con parte del nombre."
                   : "Cuando haya mercadería registrada en alguna ubicación aparecerá aquí."
               }
             />

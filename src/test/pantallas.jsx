@@ -130,6 +130,8 @@ const aFilaDeProducto = (producto) => ({
   costo: producto.costPrice ?? 0,
   stock_minimo: producto.minStock ?? 0,
   activo: producto.active ?? true,
+  // La marca (0062) solo si la prueba la trae.
+  ...(producto.brandId === undefined ? {} : { marca_id: producto.brandId }),
   creado_en: "2026-01-01",
 })
 

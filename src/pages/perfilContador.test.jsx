@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest"
-import { screen } from "@testing-library/react"
+import { screen, within } from "@testing-library/react"
 import { MemoryRouter } from "react-router-dom"
 
 import { AuthProvider } from "../context/AuthContext"
@@ -124,7 +124,7 @@ describe("perfil contador: las pantallas no ofrecen escribir", () => {
 
     expect(screen.getByText("Martillo de uña")).toBeInTheDocument()
     expect(screen.getByText("M-001")).toBeInTheDocument()
-    expect(screen.getByText("Herramientas")).toBeInTheDocument()
+    expect(within(screen.getByRole("table")).getByText("Herramientas")).toBeInTheDocument()
     expect(screen.getByText("L 180.00")).toBeInTheDocument()
 
     // Sin permiso de inventario no ve existencias, y el total de la empresa no las sustituye.

@@ -30,9 +30,10 @@ vi.mock("../lib/supabase", () => ({
   responde el servidor, y los eventos online/offline del navegador avisan.
 */
 
+// La marca (brandId) solo cuenta en las pruebas que siembran `marcas_producto` (0071).
 const PRODUCTOS = [
-  { id: "p1", code: "M-001", name: "Martillo de uña", category: "Herramientas", price: 180, stock: 3 },
-  { id: "p2", code: "C-001", name: "Cemento gris", category: "Construcción", price: 250, stock: 5 },
+  { id: "p1", code: "M-001", name: "Martillo de uña", category: "Herramientas", brandId: "m1", price: 180, stock: 3 },
+  { id: "p2", code: "C-001", name: "Cemento gris", category: "Construcción", brandId: "m2", price: 250, stock: 5 },
 ]
 
 const CLIENTES = [{ id: "c1", name: "Ferremax", rtn: "0801199912345", phone: "9999-0000", address: "SPS", email: "" }]
@@ -719,5 +720,55 @@ describe("decisión del administrador sobre una venta en conciliación", () => {
     const panel = await screen.findByRole("dialog", { name: /ventas sin conexión de este teléfono/i })
     expect(within(panel).getByText("Aplicada en conciliación")).toBeInTheDocument()
     expect(within(panel).getByText(/un administrador la aplicó/i)).toBeInTheDocument()
+  })
+})
+
+/*
+  Filtro por categoría y marca sin conexión (0071): la copia guarda la marca de cada
+  producto. Una copia sin marcas (anterior, o tomada sin la 0071) vende igual y solo
+  oculta el selector de marca. El filtro nunca cambia el carrito.
+*/
+describe("POS sin conexión: filtro por categoría y marca", () => {
+  const MARCAS = [
+    { id: "m1", empresa_id: EMPRESA, nombre: "Truper" },
+    { id: "m2", empresa_id: EMPRESA, nombre: "Argos" },
+  ]
+  const categoria = () => screen.getByRole("combobox", { name: "Filtrar por categoría" })
+  const marca = () => screen.queryByRole("combobox", { name: "Filtrar por marca" })
+  const elegir = (selector, texto) =>
+    fireEvent.change(selector, { target: { value: within(selector).getByRole("option", { name: texto }).value } })
+  const enElCatalogo = () => [...document.querySelectorAll(".picker-item .info strong")].map((n) => n.textContent)
+
+  it("con la marca en la copia: filtra por categoría y marca, y el carrito no cambia", async () => {
+    await renderPOS({ tablasExtra: { marcas_producto: MARCAS } })
+    await esperarCopia()
+    await quitarConexion()
+
+    await waitFor(() => expect(marca()).not.toBeNull())
+    agregar("Martillo de uña")
+
+    elegir(marca(), "Argos")
+    expect(enElCatalogo()).toEqual(["Cemento gris"])
+
+    elegir(marca(), "Todas las marcas")
+    elegir(categoria(), "Construcción")
+    expect(enElCatalogo()).toEqual(["Cemento gris"])
+    expect(within(filaDelCarrito("Martillo de uña")).getByText("L 180.00")).toBeInTheDocument()
+  })
+
+  it("una copia sin marcas vende igual: sin selector de marca y la categoría funciona", async () => {
+    await renderPOS()
+    await esperarCopia()
+    await quitarConexion()
+
+    expect(marca()).toBeNull()
+    elegir(categoria(), "Herramientas")
+    expect(enElCatalogo()).toEqual(["Martillo de uña"])
+
+    agregar("Martillo de uña")
+    elegirEfectivo()
+    fireEvent.click(botonGuardarSinConexion())
+
+    await waitFor(() => expect(screen.getByText("COMPROBANTE PROVISIONAL")).toBeInTheDocument())
   })
 })
