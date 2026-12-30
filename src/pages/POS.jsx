@@ -1612,6 +1612,7 @@ function POS() {
                     <MiniaturaDeProducto
                       url={product.imageUrl}
                       nombre={product.name}
+                      codigo={product.code}
                       tamano={44}
                     />
 

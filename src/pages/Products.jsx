@@ -571,7 +571,7 @@ function Products() {
             const [label, variante] = aqui === null ? [] : estadoDeExistencia(aqui, minimoDe(p))
 
             return <tr key={p.id}>
-              <td className="celda-miniatura"><MiniaturaDeProducto url={p.imageUrl} nombre={p.name} /></td>
+              <td className="celda-miniatura"><MiniaturaDeProducto url={p.imageUrl} nombre={p.name} codigo={p.code} /></td>
               <td className="celda-titulo"><span className="product-name">{p.name}</span><span className="product-cat">{p.category}</span></td>
               <td data-etiqueta="Código"><span className="celda-codigo">{p.code || "—"}</span></td>
               <td className="num" data-etiqueta="Precio">{formatMoney(p.price)}</td>
@@ -741,6 +741,7 @@ function Products() {
               urlGuardada={form.imageUrl}
               archivo={imagenElegida}
               nombre={form.name}
+              codigo={form.code}
               onElegir={setImagenElegida}
               onQuitar={() => { setImagenElegida(null); setForm((actual) => ({ ...actual, imageUrl: "" })) }}
             />

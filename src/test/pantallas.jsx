@@ -132,6 +132,8 @@ const aFilaDeProducto = (producto) => ({
   activo: producto.active ?? true,
   // La marca (0062) solo si la prueba la trae.
   ...(producto.brandId === undefined ? {} : { marca_id: producto.brandId }),
+  // La foto solo si la prueba la trae.
+  ...(producto.imageUrl === undefined ? {} : { imagen_url: producto.imageUrl }),
   creado_en: "2026-01-01",
 })
 

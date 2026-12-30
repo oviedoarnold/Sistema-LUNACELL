@@ -13,9 +13,9 @@ describe("MiniaturaDeProducto", () => {
   it("muestra la foto cuando el producto tiene una", () => {
     render(<MiniaturaDeProducto url="https://ejemplo.test/m.png" nombre="Martillo" />)
 
-    const imagen = screen.getByAltText("Martillo")
+    const boton = screen.getByRole("button", { name: "Ver foto de Martillo" })
 
-    expect(imagen).toHaveAttribute("src", "https://ejemplo.test/m.png")
+    expect(boton.querySelector("img")).toHaveAttribute("src", "https://ejemplo.test/m.png")
   })
 
   /*
@@ -31,10 +31,11 @@ describe("MiniaturaDeProducto", () => {
   it("cae en la inicial si la foto no se puede cargar", () => {
     render(<MiniaturaDeProducto url="https://ejemplo.test/rota.png" nombre="Brocha" />)
 
-    fireEvent.error(screen.getByAltText("Brocha"))
+    fireEvent.error(screen.getByRole("button", { name: "Ver foto de Brocha" }).querySelector("img"))
 
     expect(screen.getByText("B")).toBeInTheDocument()
-    expect(screen.queryByAltText("Brocha")).not.toBeInTheDocument()
+    // La inicial no se puede tocar: no queda ningún botón para ampliar.
+    expect(screen.queryByRole("button", { name: /ver foto/i })).not.toBeInTheDocument()
   })
 
   it("no revienta si el producto no tiene nombre", () => {
