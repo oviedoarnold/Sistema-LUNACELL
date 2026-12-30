@@ -602,7 +602,8 @@ td.num,th.num{text-align:right;font-family:var(--font-mono);}
 .foto-ampliada {
   display: block;
   max-width: 100%;
-  max-height: calc(var(--vista-alto, 100dvh) - 170px);
+  /* Lo que queda de la pantalla tras la cabecera y los márgenes de la ventana: sin desplazar. */
+  max-height: calc(var(--vista-alto, 100dvh) - 230px);
   width: auto;
   height: auto;
   object-fit: contain;
