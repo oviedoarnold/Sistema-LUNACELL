@@ -1684,7 +1684,8 @@ export function crearSupabaseFalso({
       return Promise.resolve({ data: filas, error: null })
     }
 
-    const consulta = {
+    // Una promesa real: se resuelve después de que el código síncrono encadene order/limit/gt.
+    const consulta = Object.assign(new Promise((alResolver) => queueMicrotask(() => alResolver(resolver()))), {
       order: () => consulta,
       limit: (n) => {
         limite = n
@@ -1694,8 +1695,7 @@ export function crearSupabaseFalso({
         desde = valor
         return consulta
       },
-      then: (alResolver, alFallar) => resolver().then(alResolver, alFallar),
-    }
+    })
 
     return consulta
   }

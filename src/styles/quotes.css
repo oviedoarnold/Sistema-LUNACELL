@@ -40,6 +40,10 @@
   margin-bottom: var(--space-3);
 }
 
+.quotes .filtro-de-productos {
+  margin-bottom: var(--space-3);
+}
+
 /* ── CATÁLOGO ────────────────────────────────────────────── */
 
 .quotes .picker-list {
