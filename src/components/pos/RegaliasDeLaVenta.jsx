@@ -13,7 +13,7 @@ import { MOTIVOS_DE_REGALIA } from "../../utils/regalias"
   regalías»; si la venta todavía no puede llevarlas —sin conexión, sin cliente
   registrado, factura fiscal— el botón queda desactivado y se dice por qué.
 */
-function RegaliasDeLaVenta({ regalias, productos, disponibleDe, bloqueo }) {
+function RegaliasDeLaVenta({ regalias, productos, filtroDeMarca, disponibleDe, bloqueo }) {
   const [buscando, setBuscando] = useState(false)
   const nombreDe = (id) => productos.find((p) => String(p.id) === String(id))?.name || "Producto"
 
@@ -116,6 +116,7 @@ function RegaliasDeLaVenta({ regalias, productos, disponibleDe, bloqueo }) {
       {buscando && (
         <BuscadorDeRegalias
           productos={productos}
+          filtroDeMarca={filtroDeMarca}
           disponibleDe={disponibleDe}
           cantidadDe={regalias.cantidadDe}
           onAgregar={regalias.agregar}

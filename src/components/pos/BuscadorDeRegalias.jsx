@@ -1,7 +1,9 @@
 import { useMemo, useState } from "react"
 import { FaGift, FaPlus, FaSearch } from "react-icons/fa"
 
+import FiltroDeProductos from "../crud/FiltroDeProductos"
 import ModalShell from "../forms/ModalShell"
+import { useFiltroDeProductos } from "../../hooks/useFiltroDeProductos"
 import { MiniaturaDeProducto } from "../ImagenDeProducto"
 
 const TOPE_DE_RESULTADOS = 50
@@ -14,14 +16,15 @@ const coincide = (producto, texto) =>
   muestra cuánto se puede regalar en la ubicación, que es lo que hay menos lo
   que ya se vende y lo que ya se regala.
 */
-function BuscadorDeRegalias({ productos, disponibleDe, cantidadDe, onAgregar, onCerrar }) {
+function BuscadorDeRegalias({ productos, filtroDeMarca = {}, disponibleDe, cantidadDe, onAgregar, onCerrar }) {
   const [buscado, setBuscado] = useState("")
   const texto = buscado.trim().toLowerCase()
 
-  const resultados = useMemo(
-    () => productos.filter((p) => p.active !== false && coincide(p, texto)).slice(0, TOPE_DE_RESULTADOS),
-    [productos, texto]
-  )
+  const activos = useMemo(() => productos.filter((p) => p.active !== false), [productos])
+  const filtro = useFiltroDeProductos(activos, filtroDeMarca)
+
+  // Categoría y marca antes del tope: el tope nunca esconde lo que se eligió.
+  const resultados = filtro.filtrar(activos.filter((p) => coincide(p, texto))).slice(0, TOPE_DE_RESULTADOS)
 
   return (
     <ModalShell
@@ -46,9 +49,11 @@ function BuscadorDeRegalias({ productos, disponibleDe, cantidadDe, onAgregar, on
         />
       </div>
 
+      <FiltroDeProductos filtro={filtro} />
+
       {resultados.length === 0 ? (
         <p className="pos-regalias-vacio" role="status">
-          Ningún producto coincide con «{buscado.trim()}».
+          {filtro.mensaje(buscado) || "No hay productos para regalar."}
         </p>
       ) : (
         <ul className="pos-regalias-catalogo" aria-label="Productos para regalar">

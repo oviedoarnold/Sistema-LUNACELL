@@ -380,6 +380,13 @@
   border-bottom: 1px solid var(--border);
 }
 
+/* Con categoría o marca elegida van todos los que faltan: la lista se desplaza sola. */
+.precios-especiales-resultados-todos {
+  max-height: 320px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
 .precios-especiales-resultados li > span {
   flex: 1 1 auto;
   min-width: 0;

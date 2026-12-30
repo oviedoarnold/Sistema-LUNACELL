@@ -1,7 +1,9 @@
 import { useId, useMemo, useState } from "react"
 import { FaPlus, FaTrash } from "react-icons/fa"
 
+import FiltroDeProductos from "../crud/FiltroDeProductos"
 import SearchInput from "../crud/SearchInput"
+import { useFiltroDeProductos } from "../../hooks/useFiltroDeProductos"
 import { filterProductsBySearchText } from "../../utils/cart"
 import { formatMoney } from "../../utils/format"
 import { sinCambioConLaRueda } from "../../utils/camposNumericos"
@@ -19,6 +21,9 @@ const RESULTADOS_A_MOSTRAR = 6
   no el del catálogo. Quitar el de la ubicación vuelve al general (o al catálogo).
 
   Un producto ya agregado no aparece en la búsqueda, para que no se pueda repetir.
+  Con una categoría o una marca elegida se muestran TODOS los que faltan por agregar,
+  en una lista con desplazamiento, y los filtros quedan puestos al agregar. Con solo
+  texto, los primeros 6. Sin nada, ninguno.
 */
 function PreciosEspeciales({
   filas,
@@ -39,15 +44,18 @@ function PreciosEspeciales({
   const enUbicacion = Boolean(alcance)
   const nombreDelAlcance = alcances.find((a) => a.id === alcance)?.nombre || ""
 
-  const resultados = useMemo(() => {
-    if (!busqueda.trim()) return []
+  const filtro = useFiltroDeProductos(productos)
+  const conFiltro = filtro.activo
+
+  const porTexto = useMemo(() => {
+    if (!busqueda.trim() && !conFiltro) return []
 
     const agregados = new Set(filas.map((f) => f.productoId))
 
-    return filterProductsBySearchText(productos, busqueda)
-      .filter((p) => !agregados.has(p.id))
-      .slice(0, RESULTADOS_A_MOSTRAR)
-  }, [busqueda, filas, productos])
+    return filterProductsBySearchText(productos, busqueda).filter((p) => !agregados.has(p.id))
+  }, [busqueda, conFiltro, filas, productos])
+
+  const resultados = conFiltro ? filtro.filtrar(porTexto) : porTexto.slice(0, RESULTADOS_A_MOSTRAR)
 
   // En una ubicación, los generales que valen ahí porque la ubicación no tiene uno propio.
   const generalesQueValen = useMemo(() => {
@@ -136,8 +144,13 @@ function PreciosEspeciales({
             etiqueta="Buscar producto para agregar a la lista del cliente"
           />
 
+          <FiltroDeProductos filtro={filtro} />
+
           {resultados.length > 0 && (
-            <ul className="precios-especiales-resultados">
+            <ul
+              className={`precios-especiales-resultados${conFiltro ? " precios-especiales-resultados-todos" : ""}`}
+              aria-label="Productos para agregar"
+            >
               {resultados.map((p) => (
                 <li key={p.id}>
                   <span>{p.name} <small>{formatMoney(p.price, moneda)}</small></span>
@@ -151,8 +164,10 @@ function PreciosEspeciales({
             </ul>
           )}
 
-          {busqueda.trim() && resultados.length === 0 && (
-            <p className="precios-especiales-nota">No hay más productos con ese nombre.</p>
+          {(busqueda.trim() || conFiltro) && resultados.length === 0 && (
+            <p className="precios-especiales-nota">
+              {conFiltro ? `No quedan productos por agregar con ${filtro.puestos(busqueda)}.` : "No hay más productos con ese nombre."}
+            </p>
           )}
         </>
       )}

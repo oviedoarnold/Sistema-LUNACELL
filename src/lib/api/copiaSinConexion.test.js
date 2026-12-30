@@ -59,6 +59,43 @@ describe("descargar la copia local", () => {
     expect(copia.clientes).toEqual([{ id: "c1", nombre: "Ferremax", rtn: "0801", telefono: "9999", direccion: "SPS" }])
   })
 
+  it("sin la 0071 la copia no lleva marcas y sirve igual para vender", async () => {
+    montar()
+
+    const copia = await descargarCopia({ perfil: PERFIL, ahora })
+
+    expect(copia.marcasDisponibles).toBe(false)
+    expect(copia.productos.every((p) => !("marca" in p))).toBe(true)
+    expect(copia.existencias).toEqual({ p1: 3, p2: 0 })
+  })
+
+  it("con la 0071 guarda la marca de cada producto; sin marca, vacía", async () => {
+    montar({
+      productos: [{ ...PRODUCTOS[0], brandId: "m1" }, PRODUCTOS[1]],
+      tablasExtra: { marcas_producto: [{ id: "m1", empresa_id: EMPRESA, nombre: "Truper" }] },
+    })
+
+    const copia = await descargarCopia({ perfil: PERFIL, ahora })
+
+    expect(copia.marcasDisponibles).toBe(true)
+    expect(copia.productos.map((p) => [p.id, p.marca])).toEqual([
+      ["p2", ""],
+      ["p1", "Truper"],
+    ])
+  })
+
+  it("si las marcas fallan, la copia se toma igual, sin ellas", async () => {
+    montar({
+      tablasExtra: { marcas_producto: [] },
+      fallarEn: { marcas_para_buscar_productos: { rpc: { message: "caída" } } },
+    })
+
+    const copia = await descargarCopia({ perfil: PERFIL, ahora })
+
+    expect(copia.marcasDisponibles).toBe(false)
+    expect(copia.productos).toHaveLength(2)
+  })
+
   it("guarda el porcentaje adicional vigente de cada medio al tomar la copia", async () => {
     montar({ empresa: { ...EMPRESA_PRUEBA, tasa_cargo_tarjeta: "2.00", tasa_cargo_enlace: "1.50" } })
 

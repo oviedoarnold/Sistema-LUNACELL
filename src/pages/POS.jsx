@@ -14,6 +14,8 @@ import {
 import EmptyState from "../components/crud/EmptyState"
 import PageHeader from "../components/crud/PageHeader"
 import SearchInput from "../components/crud/SearchInput"
+import FiltroDeProductos from "../components/crud/FiltroDeProductos"
+import { useFiltroDeProductos } from "../hooks/useFiltroDeProductos"
 import { ProductContext } from "../context/contexts"
 import { MiniaturaDeProducto } from "../components/ImagenDeProducto"
 import { claveDeIdempotencia } from "../utils/ids"
@@ -94,6 +96,8 @@ const aProductoDeLaCopia = (p) => ({
   name: p.nombre,
   price: p.precio,
   category: p.categoria,
+  // La marca de la copia (0071); una copia anterior no la trae.
+  brand: p.marca,
   imageUrl: "",
 })
 
@@ -641,7 +645,17 @@ function POS() {
     }
   }
 
-  const filteredProducts = useMemo(
+  /*
+    Categoría y marca sobre lo que ya filtró el texto. Solo cambia lo que se ve: el
+    carrito, sus cantidades y precios no se tocan. Sin conexión, la marca sale de la
+    copia; una copia anterior, sin marcas, solo oculta ese selector.
+  */
+  const filtroDeLaCopia = modoSinConexion
+    ? { marcaDe: (p) => p.brand ?? "", marcasDisponibles: Boolean(copiaLocal?.marcasDisponibles) }
+    : {}
+  const filtro = useFiltroDeProductos(catalogoDelCliente, filtroDeLaCopia)
+
+  const porTexto = useMemo(
     () =>
       filterProductsBySearchText(
         catalogoDelCliente,
@@ -649,6 +663,8 @@ function POS() {
       ),
     [catalogoDelCliente, search]
   )
+
+  const filteredProducts = filtro.filtrar(porTexto)
 
   const {
     subtotal,
@@ -1025,6 +1041,7 @@ function POS() {
 
     vaciarCarrito()
     setSearch("")
+    filtro.limpiar()
     setPaymentType("contado")
     setMedios(selectorVacio())
     setIsvElegido(null)
@@ -1552,6 +1569,8 @@ function POS() {
             etiqueta="Buscar producto por nombre o código"
           />
 
+          <FiltroDeProductos filtro={filtro} />
+
           {/*
             Sin la existencia de la ubicación no se vende: el catálogo
             muestra 0 y aquí se dice por qué. Nunca el total global.
@@ -1577,7 +1596,7 @@ function POS() {
               <EmptyState
                 Icono={FaSearch}
                 titulo="No se encontraron resultados"
-                descripcion="Prueba con otro nombre o código."
+                descripcion={filtro.activo ? filtro.mensaje(search) : "Prueba con otro nombre o código."}
               />
             ) : (
               filteredProducts.map((product) => {
@@ -1951,6 +1970,7 @@ function POS() {
                 <RegaliasDeLaVenta
                   regalias={regalias}
                   productos={productosEnVenta}
+                  filtroDeMarca={filtroDeLaCopia}
                   disponibleDe={disponibleParaRegalar}
                   bloqueo={bloqueoRegalias}
                 />

@@ -1661,6 +1661,45 @@ export function crearSupabaseFalso({
     return fallaDeFuncion(400, "Acción desconocida.")
   }
 
+  // marcas_para_buscar_productos() (0071): encadenable como la consulta que pagina traerTodo().
+  const marcasParaBuscar = () => {
+    let desde = null
+    let limite = Infinity
+
+    const resolver = () => {
+      const falla = fallaDe("marcas_para_buscar_productos", "rpc")
+      if (falla) return Promise.resolve({ data: null, error: falla })
+
+      const quien = usuarioDeLaSesion()
+      if (!quien) return Promise.resolve({ data: null, error: { code: "42501", message: "No tienes acceso a las marcas de los productos" } })
+
+      const nombres = new Map(datos.marcas_producto.filter((m) => m.empresa_id === quien.empresa_id).map((m) => [m.id, m.nombre]))
+      const filas = (datos.productos || [])
+        .filter((p) => p.empresa_id === quien.empresa_id && p.activo !== false)
+        .map((p) => ({ id: p.id, marca: nombres.get(p.marca_id) ?? null }))
+        .sort((a, b) => String(a.id).localeCompare(String(b.id)))
+        .filter((f) => desde === null || String(f.id) > String(desde))
+        .slice(0, limite)
+
+      return Promise.resolve({ data: filas, error: null })
+    }
+
+    const consulta = {
+      order: () => consulta,
+      limit: (n) => {
+        limite = n
+        return consulta
+      },
+      gt: (_columna, valor) => {
+        desde = valor
+        return consulta
+      },
+      then: (alResolver, alFallar) => resolver().then(alResolver, alFallar),
+    }
+
+    return consulta
+  }
+
   return {
     datos,
     archivos,
@@ -1679,6 +1718,16 @@ export function crearSupabaseFalso({
     from: vi.fn(consulta),
 
     rpc: vi.fn((nombre, argumentos = {}) => {
+      /*
+        Las marcas para buscar (0071), como en la base: los productos activos de la
+        empresa con el nombre de su marca, paginables por id como cualquier consulta.
+        Solo si la prueba siembra `marcas_producto`: sin ella es una base anterior a la
+        0071 y la función no existe.
+      */
+      if (nombre === "marcas_para_buscar_productos" && datos.marcas_producto) {
+        return marcasParaBuscar()
+      }
+
       if (rpcsExtra[nombre]) {
         const falla = fallaDe(nombre, "rpc")
         if (falla) return Promise.resolve({ data: null, error: falla })

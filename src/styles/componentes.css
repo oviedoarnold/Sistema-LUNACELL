@@ -439,3 +439,33 @@ table.tabla-compacta,
   background: var(--surface-secondary);
   outline: none;
 }
+
+/* ── FILTRO POR CATEGORÍA Y MARCA ───────────────────────── */
+
+/*
+  Los dos selectores van juntos al lado del buscador. En el teléfono comparten una
+  fila, mitad y mitad, y el texto largo se corta: nunca tapan la lista.
+*/
+.filtro-de-productos {
+  display: flex;
+  gap: 8px;
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.filtro-de-productos .filter-select {
+  min-width: 0;
+  max-width: 220px;
+  text-overflow: ellipsis;
+}
+
+@media (max-width: 640px) {
+  .filtro-de-productos {
+    flex: 1 1 100%;
+  }
+
+  .filtro-de-productos .filter-select {
+    flex: 1 1 0;
+    max-width: none;
+  }
+}

@@ -3,6 +3,7 @@ import { supabase } from "../supabase"
 import { traerClientes, traerProductos } from "./catalogos"
 import { traerExistenciasPorUbicacion } from "./existencias"
 import { traerTodosLosPrecios } from "./preciosPorCliente"
+import { traerMarcasParaBuscar } from "./marcasParaBuscar"
 
 /*
   La copia local con la que el POS vende sin conexión (ver
@@ -39,12 +40,14 @@ async function leerUna(consulta, queHacia) {
   return data
 }
 
-const aProductoDeCopia = (p) => ({
+// La marca (0071) solo si se pudo leer: sin ella el producto no lleva el campo.
+const aProductoDeCopia = (p, marcas) => ({
   id: p.id,
   codigo: p.code || "",
   nombre: p.name,
   precio: Number(p.price) || 0,
   categoria: p.category || "",
+  ...(marcas ? { marca: marcas.get(String(p.id)) || "" } : {}),
 })
 
 const aClienteDeCopia = (c) => ({
@@ -104,12 +107,13 @@ export async function descargarCopia({ perfil, ahora = () => new Date() }) {
     clientesDisponibles: false,
     preciosPorCliente: {},
     preciosDisponibles: false,
+    marcasDisponibles: false,
     tomadaEn,
   }
 
   if (!vendeSinConexion) return copia
 
-  const [productos, existencias, clientes, precios] = await Promise.all([
+  const [productos, existencias, clientes, precios, marcas] = await Promise.all([
     traerProductos(),
     traerExistenciasPorUbicacion(),
     traerClientes().then(
@@ -120,9 +124,15 @@ export async function descargarCopia({ perfil, ahora = () => new Date() }) {
       (porCliente) => ({ porCliente }),
       () => ({ fallo: true })
     ),
+    traerMarcasParaBuscar().then(
+      (porProducto) => ({ porProducto }),
+      () => ({ fallo: true })
+    ),
   ])
 
-  copia.productos = productos.map(aProductoDeCopia)
+  // Sin las marcas (o sin la 0071) se vende igual: solo no hay filtro por marca.
+  copia.marcasDisponibles = !marcas.fallo
+  copia.productos = productos.map((p) => aProductoDeCopia(p, marcas.porProducto))
   copia.existencias = Object.fromEntries(productos.map((p) => [p.id, 0]))
 
   for (const celda of existencias) {

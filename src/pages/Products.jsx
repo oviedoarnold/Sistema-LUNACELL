@@ -23,6 +23,8 @@ import {
 import EmptyState from "../components/crud/EmptyState"
 import PageHeader from "../components/crud/PageHeader"
 import SearchInput from "../components/crud/SearchInput"
+import FiltroDeProductos from "../components/crud/FiltroDeProductos"
+import { useFiltroDeProductos } from "../hooks/useFiltroDeProductos"
 import StatusBadge from "../components/crud/StatusBadge"
 import { formatMoney } from "../utils/format"
 import { coincideBusqueda } from "../utils/texto"
@@ -120,6 +122,7 @@ function Products() {
     editarProducto,
     quitarProducto,
     refrescarProductos,
+    refrescarMarcas,
   } = useContext(ProductContext)
 
   const [search, setSearch] = useState("")
@@ -237,9 +240,9 @@ function Products() {
   // El mínimo de Reabastecimiento de una ubicación, solo en el alta (0064).
   const minimoDelAlta = useMinimoDelAlta({ esNuevo: !form.id, ubicacionId })
 
-  const filtered = useMemo(() => {
-    return products.filter((p) => [p.name, p.category, p.code].some((v) => coincideBusqueda(v, search)))
-  }, [products, search])
+  // Texto, categoría y marca: el producto cumple los tres. Solo cambia lo que se ve.
+  const filtro = useFiltroDeProductos(products)
+  const filtered = filtro.filtrar(products.filter((p) => [p.name, p.category, p.code].some((v) => coincideBusqueda(v, search))))
 
   /*
     Alertas, estados y resúmenes son de la ubicación a la vista, nunca del
@@ -361,6 +364,7 @@ function Products() {
 
     cambioElCatalogo.current = false
     refrescarProductos?.().catch((error) => console.error("No se pudo actualizar la lista de productos:", error))
+    refrescarMarcas?.()
   }
 
   // Otra ubicación es otra referencia: lo escrito para la anterior no vale.
@@ -477,6 +481,8 @@ function Products() {
         etiqueta="Buscar en el inventario"
       />
 
+      <FiltroDeProductos filtro={filtro} />
+
       {(ubicacionesVisibles.length > 1 || (!ubicacionVista && ubicacionesVisibles.length > 0)) && (
         <select
           className="filter-select"
@@ -546,7 +552,7 @@ function Products() {
         <EmptyState
           Icono={FaSearch}
           titulo="No se encontraron resultados"
-          descripcion="Prueba con otro nombre, código o categoría."
+          descripcion={filtro.activo ? filtro.mensaje(search) : "Prueba con otro nombre, código o categoría."}
         />
       ) : (
         <EmptyState

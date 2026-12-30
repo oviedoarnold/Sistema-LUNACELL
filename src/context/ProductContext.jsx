@@ -20,6 +20,7 @@ import {
   configurarCargosPorMedio,
 } from "../lib/api/catalogos"
 import { crearProductoConCodigo } from "../lib/api/codigosDeProducto"
+import { traerMarcasParaBuscar } from "../lib/api/marcasParaBuscar"
 
 function ProductProvider({ children }) {
   const { user } = useAuth()
@@ -81,6 +82,35 @@ function ProductProvider({ children }) {
   }, [])
 
   /*
+    La marca de cada producto, para el filtro de los buscadores (0071). Va aparte y
+    después de pedir los productos: nunca los retrasa, y si falla (o falta la 0071)
+    solo se oculta el filtro por marca. Se vuelve a leer al guardar un producto o
+    cambiar una marca. `marcasDeProductos` es null mientras no hay una lista vigente
+    de la empresa del usuario.
+  */
+  const [marcas, setMarcas] = useState({ empresa: null, porProducto: null })
+  const [versionDeMarcas, setVersionDeMarcas] = useState(0)
+
+  const refrescarMarcas = useCallback(() => setVersionDeMarcas((v) => v + 1), [])
+
+  useEffect(() => {
+    if (!empresaId) return undefined
+
+    let vigente = true
+
+    traerMarcasParaBuscar().then(
+      (porProducto) => vigente && setMarcas({ empresa: empresaId, porProducto }),
+      () => vigente && setMarcas({ empresa: empresaId, porProducto: null })
+    )
+
+    return () => {
+      vigente = false
+    }
+  }, [empresaId, versionDeMarcas])
+
+  const marcasDeProductos = marcas.empresa === empresaId ? marcas.porProducto : null
+
+  /*
     La imagen se sube después de crear el producto porque su ruta lleva el
     id, y ese id lo asigna la base.
 
@@ -113,10 +143,11 @@ function ProductProvider({ children }) {
       }
 
       await refrescarProductos()
+      refrescarMarcas()
 
       return id
     },
-    [empresaId, refrescarProductos]
+    [empresaId, refrescarProductos, refrescarMarcas]
   )
 
   /*
@@ -156,8 +187,9 @@ function ProductProvider({ children }) {
       }
 
       await refrescarProductos()
+      refrescarMarcas()
     },
-    [products, empresaId, refrescarProductos]
+    [products, empresaId, refrescarProductos, refrescarMarcas]
   )
 
   const quitarProducto = useCallback(
@@ -224,11 +256,13 @@ function ProductProvider({ children }) {
       company,
       cargando,
       error,
+      marcasDeProductos,
 
       agregarProducto,
       editarProducto,
       quitarProducto,
       refrescarProductos,
+      refrescarMarcas,
 
       agregarProveedor,
       editarProveedor,
@@ -244,10 +278,12 @@ function ProductProvider({ children }) {
       company,
       cargando,
       error,
+      marcasDeProductos,
       agregarProducto,
       editarProducto,
       quitarProducto,
       refrescarProductos,
+      refrescarMarcas,
       agregarProveedor,
       editarProveedor,
       quitarProveedor,
