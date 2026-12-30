@@ -17,7 +17,9 @@ export function useCancelacionDeTraslados(activo = true) {
 
     let vigente = true
 
-    hayCancelacionDeTraslados().then((si) => vigente && setInstalada(si))
+    hayCancelacionDeTraslados()
+      .then((si) => vigente && setInstalada(si))
+      .catch(() => vigente && setInstalada(false))
 
     return () => {
       vigente = false
