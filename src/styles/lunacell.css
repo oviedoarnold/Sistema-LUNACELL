@@ -554,6 +554,70 @@ td.num,th.num{text-align:right;font-family:var(--font-mono);}
   user-select: none;
 }
 
+/*
+  La miniatura con foto es un botón que la abre en grande. Por fuera se ve
+  igual que antes; el área que se puede tocar crece 4 px por lado (al menos
+  48 px con la miniatura de 40) sin mover nada de la fila.
+*/
+.miniatura-boton {
+  position: relative;
+  flex-shrink: 0;
+  display: block;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  cursor: zoom-in;
+  line-height: 0;
+}
+
+.miniatura-boton::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+}
+
+.miniatura-boton:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* La capa de la foto no ocupa lugar: solo encierra la ventana. */
+.foto-ampliada-capa {
+  display: contents;
+}
+
+/* La foto ampliada: completa, sin recortar ni deformar, y dentro de la pantalla. */
+.modal.modal-foto {
+  max-width: min(960px, 100%);
+}
+
+.modal.modal-foto .modal-body {
+  max-height: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.foto-ampliada {
+  display: block;
+  max-width: 100%;
+  /* Lo que queda de la pantalla tras la cabecera y los márgenes de la ventana: sin desplazar. */
+  max-height: calc(var(--vista-alto, 100dvh) - 230px);
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  border-radius: 8px;
+  background: var(--cream);
+}
+
+.foto-ampliada-error {
+  margin: 24px 0;
+  color: var(--steel);
+  font-weight: 600;
+  text-align: center;
+}
+
 .selector-imagen {
   display: flex;
   gap: 14px;

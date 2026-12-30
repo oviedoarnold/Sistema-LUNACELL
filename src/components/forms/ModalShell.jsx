@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef } from "react"
+import { useEffect, useId, useRef, useState } from "react"
 import { FaTimes } from "react-icons/fa"
 
 import { useVentanaModal } from "../../hooks/useVentanaModal"
@@ -18,7 +18,13 @@ import { useVentanaModal } from "../../hooks/useVentanaModal"
   Pulsar fuera NO cierra salvo que la pantalla lo pida: cada una conserva
   el comportamiento que ya tenía, porque convertir un clic despistado en
   un formulario perdido sí sería nuevo.
+
+  Una ventana puede abrirse encima de otra (la foto de un producto sobre
+  Nuevo traslado, por ejemplo). Escape cierra solo la de arriba: cada
+  ventana se anota en una pila al abrirse y solo la última responde.
 */
+const ventanasEnPantalla = []
+
 function ModalShell({
   titulo,
   onCerrar,
@@ -32,6 +38,8 @@ function ModalShell({
 }) {
   const tituloId = useId()
   const caja = useRef(null)
+  // Lo que identifica a esta ventana en la pila; no cambia mientras esté abierta.
+  const [marca] = useState(() => ({}))
 
   // Fondo quieto y alto visible real mientras está abierta (R-2).
   useVentanaModal()
@@ -71,13 +79,25 @@ function ModalShell({
   }, [])
 
   useEffect(() => {
+    ventanasEnPantalla.push(marca)
+
+    return () => {
+      const lugar = ventanasEnPantalla.lastIndexOf(marca)
+      if (lugar !== -1) ventanasEnPantalla.splice(lugar, 1)
+    }
+  }, [marca])
+
+  useEffect(() => {
     const alPulsarTecla = (evento) => {
-      if (evento.key === "Escape") onCerrar()
+      if (evento.key !== "Escape") return
+      if (ventanasEnPantalla.at(-1) !== marca) return
+
+      onCerrar()
     }
 
     document.addEventListener("keydown", alPulsarTecla)
     return () => document.removeEventListener("keydown", alPulsarTecla)
-  }, [onCerrar])
+  }, [onCerrar, marca])
 
   return (
     /*

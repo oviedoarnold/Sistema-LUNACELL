@@ -236,7 +236,7 @@ function NuevoTraslado({ traslado: t, productos = [], nombreUbicacion, onCerrar 
 
                   return (
                     <li key={e.productId} className={i === indice ? "is-resaltado" : undefined}>
-                      <MiniaturaDeProducto url={imagen} nombre={e.productName} tamano={40} />
+                      <MiniaturaDeProducto url={imagen} nombre={e.productName} codigo={e.code} tamano={40} />
                       <div className="traslado-producto">
                         <strong>{e.productName}</strong>
                         <span>Cód: {e.code || "S/C"}</span>
@@ -298,7 +298,7 @@ function NuevoTraslado({ traslado: t, productos = [], nombreUbicacion, onCerrar 
 
                     return (
                       <li key={r.productId}>
-                        <MiniaturaDeProducto url={imagen} nombre={nombre} tamano={40} />
+                        <MiniaturaDeProducto url={imagen} nombre={nombre} codigo={codigo} tamano={40} />
                         <div className="traslado-producto">
                           <strong>{nombre}</strong>
                           <span>Cód: {codigo || "S/C"}</span>

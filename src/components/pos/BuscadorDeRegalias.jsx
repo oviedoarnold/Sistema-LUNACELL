@@ -62,7 +62,7 @@ function BuscadorDeRegalias({ productos, filtroDeMarca = {}, disponibleDe, canti
 
             return (
               <li key={p.id}>
-                <MiniaturaDeProducto url={p.imageUrl} nombre={p.name} tamano={40} />
+                <MiniaturaDeProducto url={p.imageUrl} nombre={p.name} codigo={p.code} tamano={40} />
                 <span className="pos-regalias-producto">
                   <strong>{p.name}</strong>
                   <small>Cód: {p.code || "S/C"}</small>
